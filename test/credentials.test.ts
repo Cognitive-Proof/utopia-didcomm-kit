@@ -1,0 +1,75 @@
+import { expect, test } from 'vitest'
+
+import { credentialTypeIds, deriveCredential, signCredential, signPresentation, signPublicCredential, verifyBaseCredential, verifyCredential, verifyPresentation } from '../src/credentials.js'
+import { createDocumentLoader } from '../src/documents.js'
+import { loadIdentity } from '../src/identity.js'
+import { card, contexts, holderKey, issuerKeyPem, TYPE_ID } from './fixtures.js'
+
+const issuer = await loadIdentity('https://citizens.utopia-world.dev', { privateKeyPem: issuerKeyPem() })
+const documentLoader = createDocumentLoader({ contexts, didDocuments: { [issuer.did]: issuer.didDocument }, resolveDidWeb: false })
+const holder = await holderKey()
+const did = holder.id.split('#')[0]!
+const unsigned = card(issuer.did)
+unsigned.credentialSubject.id = did
+const signed = await signCredential(unsigned, { signer: issuer.signer!, documentLoader })
+const number = await deriveCredential(signed, ['/credentialSubject/citizen_number'], documentLoader)
+const asked = { challenge: 'c-1', domain: 'id.utopia-world.dev' }
+const present = (credentials = [number], signer = holder, on = asked) => signPresentation({ credentials, signer, ...on, documentLoader })
+
+test('a derived credential discloses only what was chosen, plus the mandatory fields', async () => {
+  expect(number.credentialSubject).toEqual({ id: did, citizen_number: 'UT-12345678' })
+  expect(number.credentialStatus).toEqual(unsigned.credentialStatus)
+  expect(number.validUntil).toBe(unsigned.validUntil)
+  expect(JSON.stringify(number)).not.toContain('Starling')
+  expect(await verifyCredential(number, documentLoader)).toEqual({ verified: true })
+  expect(credentialTypeIds(number)).toEqual([TYPE_ID])
+})
+
+test('the holder can check a base proof; presented as it is, it does not verify', async () => {
+  expect(await verifyBaseCredential(signed, documentLoader)).toEqual({ verified: true })
+  expect((await verifyCredential(signed, documentLoader)).verified).toBe(false)
+})
+
+test('a changed claim, subject, expiry or issuer breaks the proof', async () => {
+  for (const change of [
+    (c: any) => (c.credentialSubject.citizen_number = 'UT-00000000'),
+    (c: any) => (c.credentialSubject.id = 'did:key:z6MkThief'),
+    (c: any) => (c.validUntil = '2099-01-01T00:00:00Z'),
+    (c: any) => (c.issuer = did),
+  ]) {
+    const changed = structuredClone(number)
+    change(changed)
+    expect((await verifyCredential(changed, documentLoader)).verified).toBe(false)
+  }
+})
+
+test('a presentation verifies for its challenge and domain only', async () => {
+  const presentation = await present()
+  expect(await verifyPresentation(presentation, { ...asked, documentLoader })).toEqual({ verified: true, holder: did })
+  expect((await verifyPresentation(presentation, { ...asked, challenge: 'c-2', documentLoader })).error).toMatch(/challenge/)
+  expect((await verifyPresentation(presentation, { ...asked, domain: 'evil.example', documentLoader })).error).toMatch(/domain/)
+  expect((await verifyPresentation({ ...presentation, proof: { ...presentation.proof, challenge: 'c-2' } }, { ...asked, challenge: 'c-2', documentLoader })).verified).toBe(false)
+})
+
+test("another holder can't present the card", async () => {
+  const thief = await holderKey()
+  expect((await verifyPresentation(await present([number], thief), { ...asked, documentLoader })).error).toMatch(/not bound to the holder/)
+  const claimed = { ...(await present([number], thief)), holder: did }
+  expect((await verifyPresentation(claimed, { ...asked, documentLoader })).error).toMatch(/not by the holder/)
+})
+
+test('a presentation of a base proof is refused', async () => {
+  expect((await verifyPresentation(await present([signed]), { ...asked, documentLoader })).verified).toBe(false)
+})
+
+test('a public credential is signed ecdsa-rdfc-2019', async () => {
+  const list = await signPublicCredential({ ...unsigned, id: 'urn:x' }, { signer: issuer.signer!, documentLoader })
+  expect((list.proof as any).cryptosuite).toBe('ecdsa-rdfc-2019')
+  expect(await verifyCredential(list, documentLoader)).toEqual({ verified: true })
+})
+
+test('the DID document has the key as Multikey and JsonWebKey, and no private part', () => {
+  const methods = issuer.didDocument.verificationMethod as any[]
+  expect(methods.map((m) => [m.id.split('#')[1], m.type])).toEqual([['key-1', 'Multikey'], ['key-1-x509', 'JsonWebKey']])
+  expect(Object.keys(methods[1].publicKeyJwk).sort()).toEqual(['crv', 'kty', 'x', 'y'])
+})
