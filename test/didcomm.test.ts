@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 import { createStatusList, type PresentationResult, readStatus, type StateEvent, verifyCredential, verifyPresentation } from '../src/index.js'
 import { createWallet, type Wallet, type WalletOptions } from '../src/wallet.js'
 import { card, contexts, issuerKeyPem, TYPE_ID } from './fixtures.js'
-import { startService } from './service.js'
+import { dump, startService } from './service.js'
 
 const key = issuerKeyPem()
 const dbName = `kit-test-${process.pid}-${Date.now()}`
@@ -61,8 +61,7 @@ test('issue: offered, bound to the wallet, signed, kept', async () => {
   const [stored] = await ada.credentials()
   expect(stored!.credential.credentialSubject.given_name).toBe('Ada')
   // Neither the exchange nor Credo's records keep the card's data
-  const dump = JSON.stringify([await service.db.collection('didcomm_exchanges').find().toArray(), await service.db.collection('didcomm_records').find().toArray()])
-  expect(dump).not.toContain('Starling')
+  await vi.waitFor(async () => expect(await dump(service.db)).not.toContain('Starling')) // once the wallet's receipt is in
 })
 
 test('present: only what was asked for, and it verifies', async () => {
@@ -77,7 +76,7 @@ test('present: only what was asked for, and it verifies', async () => {
   expect(result.presentation.verifiableCredential).toHaveLength(1)
   expect(result.presentation.verifiableCredential![0]!.credentialSubject).toEqual({ id: ada.did, citizen_number: 'UT-12345678' })
   expect(await verifyPresentation(result.presentation, { challenge, domain: result.domain, documentLoader: service.agent.documentLoader })).toMatchObject({ verified: true })
-  expect(JSON.stringify(await service.db.collection('didcomm_records').find().toArray())).not.toContain('UT-12345678')
+  expect(await dump(service.db)).not.toContain('UT-12345678')
 })
 
 test('on an open connection: ask, then issue to that holder, with no invitation', async () => {

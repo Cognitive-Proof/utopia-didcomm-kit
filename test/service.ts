@@ -30,3 +30,10 @@ export async function startService(options: Partial<AgentOptions> & { dbName: st
     },
   }
 }
+
+/** Everything in the kit's collections as text, with base64 (as attachments are) decoded too. */
+export async function dump(db: { collection(name: string): any }) {
+  const docs = await Promise.all(['didcomm_exchanges', 'didcomm_records', 'didcomm_keys'].map((name) => db.collection(name).find().toArray()))
+  return withDecoded(JSON.stringify(docs))
+}
+export const withDecoded = (text: string) => [text, ...(text.match(/[A-Za-z0-9+/_-]{40,}/g) ?? []).map((part) => Buffer.from(part, 'base64').toString('latin1'))].join('\n')

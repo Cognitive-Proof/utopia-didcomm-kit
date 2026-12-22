@@ -13,7 +13,6 @@ import { randomUUID } from 'node:crypto'
 import {
   Agent,
   type BaseRecord,
-  ConsoleLogger,
   DidsModule,
   KeyDidResolver,
   Kms,
@@ -57,9 +56,11 @@ import {
 } from './credentials.js'
 import type { Db } from './db.js'
 import { createDocumentLoader, type DocumentLoader, type HostMap, type Json } from './documents.js'
+import { purge } from './forget.js'
 import { checkQuery, type IssuerSide, SdVcFormatService, SdVpFormatService, type VerifierSide } from './formats.js'
 import { Hold } from './hold.js'
 import { type IssuerOptions, loadIdentity } from './identity.js'
+import { createLogger } from './log.js'
 import { MongoKeyStorage, MongoStorageModule, MongoStorageService } from './storage.js'
 
 /** How long a presentation request can be answered. */
@@ -106,6 +107,7 @@ export type AgentOptions = {
   checkCredential?: (credential: Json) => unknown
   /** Published hosts served elsewhere, for local runs: { 'hospital.utopia-world.dev': 'http://localhost:4103' } */
   hosts?: HostMap
+  /** Default Warn. From Info up, no message contents are logged; Debug and below log them. */
   logLevel?: LogLevel
 }
 
@@ -153,11 +155,14 @@ export type Exchange = {
   lease?: Date
   /** Still needs something from this agent (to be sent, or reported). */
   open: boolean
+  /** Being deleted: nothing happens in it any more. */
+  forgetting?: true
   expiresAt?: Date
   createdAt: Date
   updatedAt: Date
 }
 
+const LIVE = { forgetting: { $ne: true } }
 const FINAL: State[] = ['issued', 'declined', 'failed', 'presented']
 // What a state can follow. 'failed' can follow 'issued': the wallet refused what it received.
 const BEFORE: Record<State, State[]> = {
@@ -187,6 +192,14 @@ export type UtopiaAgent = {
   onResult(kind: string, handler: ResultHandler): void
   /** Where an exchange is. */
   getExchange(id: string): Promise<{ id: string; kind: string; state: State; error?: string; expiresAt?: Date } | null>
+  /**
+   * Delete everything kept for an exchange, whatever its state: its document, Credo's records and messages and, unless
+   * another exchange uses it, its connection with the invitation, DIDs and keys. Nothing happens for an unknown id. Can
+   * be called in a handler, as the last thing it does: the wallet still gets its answer.
+   */
+  forget(id: string): Promise<void>
+  /** Forget the exchanges in which nothing has happened since `date`, finished or not. Returns how many. */
+  forgetOlderThan(date: Date): Promise<number>
   /** Sign a public credential (such as a status list) with the issuer key: ecdsa-rdfc-2019. */
   sign(credential: Json): Promise<Credential>
   /** Carry on with exchanges that stopped halfway. Runs at startup and as messages arrive. */
@@ -216,6 +229,8 @@ export async function createAgent(options: AgentOptions): Promise<UtopiaAgent> {
   await exchanges.createIndex({ outOfBandId: 1 })
   await exchanges.createIndex({ credoId: 1 })
   await exchanges.createIndex({ open: 1, updatedAt: 1 })
+  await exchanges.createIndex({ updatedAt: 1 })
+  await exchanges.createIndex({ forgetting: 1 }, { sparse: true })
 
   const stateHandlers = new Map(Object.entries(options.onState ?? {}))
   const resultHandlers = new Map(Object.entries(options.onResult ?? {}))
@@ -224,12 +239,12 @@ export async function createAgent(options: AgentOptions): Promise<UtopiaAgent> {
 
   // ---- The exchange documents ----
 
-  const find = (filter: Record<string, unknown>): Promise<Exchange | null> => exchanges.findOne(filter)
+  const find = (filter: Record<string, unknown>): Promise<Exchange | null> => exchanges.findOne({ ...filter, ...LIVE })
 
   /** Move an exchange on, once: false if it had already moved past. */
   async function moveTo(exchange: Pick<Exchange, '_id'>, state: State, extra: Partial<Exchange> = {}) {
     const result = await exchanges.updateOne(
-      { _id: exchange._id, state: { $in: BEFORE[state] } },
+      { _id: exchange._id, state: { $in: BEFORE[state] }, ...LIVE },
       { $set: { ...extra, state, open: true, updatedAt: new Date() }, ...(FINAL.includes(state) ? { $unset: { payload: '' } } : {}) },
     )
     if (result.modifiedCount === 0) return false
@@ -251,11 +266,12 @@ export async function createAgent(options: AgentOptions): Promise<UtopiaAgent> {
   async function deliver(id: string, state: State) {
     const now = new Date()
     const claimed = await exchanges.updateOne(
-      { _id: id, notified: { $ne: state }, $or: [{ lease: { $exists: false } }, { lease: { $lt: now } }] },
+      { _id: id, ...LIVE, notified: { $ne: state }, $or: [{ lease: { $exists: false } }, { lease: { $lt: now } }] },
       { $set: { lease: new Date(now.getTime() + LEASE_MS) } },
     )
     if (claimed.modifiedCount === 0) return
-    const exchange = (await find({ _id: id }))!
+    const exchange = await find({ _id: id })
+    if (!exchange) return
     const event = exchange.type === 'offer' ? stateEvent(exchange, state) : await resultOf(exchange, state)
     const handler = ownHandlers.get(id) ?? (exchange.type === 'offer' ? stateHandlers : resultHandlers).get(exchange.kind)
     try {
@@ -275,7 +291,7 @@ export async function createAgent(options: AgentOptions): Promise<UtopiaAgent> {
     await exchanges.updateOne({ _id: id }, { $addToSet: { notified: state }, $unset: { lease: '' } })
     // Nothing more to do for it, unless it has moved on meanwhile or is still to be sent
     if (state !== 'connected') await exchanges.updateOne({ _id: id, state }, { $set: { open: false } })
-    if (final && exchange.type === 'request') await forget(exchange)
+    if (final && exchange.type === 'request') await dropCopies(exchange)
     if (final && state !== 'issued') ownHandlers.delete(id)
   }
 
@@ -302,10 +318,24 @@ export async function createAgent(options: AgentOptions): Promise<UtopiaAgent> {
   }
 
   /** Drop Credo's copies of what was exchanged: a service keeps only what it chooses to. */
-  async function forget(exchange: Exchange) {
+  async function dropCopies(exchange: Exchange) {
     if (!exchange.credoId) return
     const api = exchange.type === 'offer' ? credo.didcomm.credentials : credo.didcomm.proofs
     await api.deleteById(exchange.credoId, { deleteAssociatedDidCommMessages: true } as never).catch(() => undefined)
+  }
+
+  async function forget(id: string) {
+    // Marked first: a restart before the end finishes it, in resume()
+    const marked = await exchanges.updateOne({ _id: id }, { $set: { forgetting: true, updatedAt: new Date() }, $unset: { payload: '' } })
+    if (marked.matchedCount) await finishForgetting(await exchanges.findOne({ _id: id }))
+  }
+  async function finishForgetting(exchange: Exchange | null) {
+    if (!exchange) return
+    // The answer to the wallet's last message still needs the connection and its keys
+    await hold.whenHandled()
+    await purge(credo, storage, exchange, async (connectionId) => (await exchanges.countDocuments({ connectionId, _id: { $ne: exchange._id }, ...LIVE }, { limit: 1 })) > 0)
+    await exchanges.deleteOne({ _id: exchange._id })
+    ownHandlers.delete(exchange._id)
   }
 
   // ---- What the format services ask ----
@@ -316,7 +346,8 @@ export async function createAgent(options: AgentOptions): Promise<UtopiaAgent> {
     return exchange
   }
   const attachRecord = async (exchangeId: string, credoId: string) => {
-    await exchanges.updateOne({ _id: exchangeId }, { $set: { credoId } })
+    const attached = await exchanges.updateOne({ _id: exchangeId, ...LIVE }, { $set: { credoId } })
+    if (!attached.matchedCount) throw new Error('the exchange was forgotten')
   }
   const issuerSide: IssuerSide = {
     offering: (exchangeId, record) => attachRecord(exchangeId, record.id),
@@ -378,7 +409,7 @@ export async function createAgent(options: AgentOptions): Promise<UtopiaAgent> {
   const storage = new MongoStorageService<BaseRecord>(options.db)
   await storage.createIndexes()
   const credo: Agent = new Agent({
-    config: { logger: new ConsoleLogger(options.logLevel ?? LogLevel.Warn), allowInsecureHttpUrls: publicUrl.startsWith('http://') },
+    config: { logger: createLogger(options.logLevel ?? LogLevel.Warn), allowInsecureHttpUrls: publicUrl.startsWith('http://') },
     dependencies: agentDependencies,
     modules: {
       storage: new MongoStorageModule(storage),
@@ -432,7 +463,7 @@ export async function createAgent(options: AgentOptions): Promise<UtopiaAgent> {
         await moveTo(exchange, declined ? 'declined' : 'failed', errorMessage && !declined ? { error: reportText(errorMessage) } : {})
       } else await moveTo(exchange, 'issued')
       // The wallet has it: the credential's data needn't stay in Credo's records
-      if (state !== DidCommCredentialState.CredentialIssued) await forget(exchange)
+      if (state !== DidCommCredentialState.CredentialIssued) await dropCopies(exchange)
     }),
   )
 
@@ -451,11 +482,12 @@ export async function createAgent(options: AgentOptions): Promise<UtopiaAgent> {
   async function send(id: string) {
     const now = new Date()
     const claimed = await exchanges.updateOne(
-      { _id: id, state: 'connected', sending: { $not: { $gt: new Date(now.getTime() - LEASE_MS) } } },
+      { _id: id, ...LIVE, state: 'connected', sending: { $not: { $gt: new Date(now.getTime() - LEASE_MS) } } },
       { $set: { sending: now } },
     )
     if (claimed.modifiedCount === 0) return
-    const exchange = (await find({ _id: id }))!
+    const exchange = await find({ _id: id })
+    if (!exchange) return
     const { challenge, domain, connectionId } = exchange
     try {
       if (exchange.expiresAt && exchange.expiresAt < now) throw new Error('the request has expired')
@@ -519,7 +551,9 @@ export async function createAgent(options: AgentOptions): Promise<UtopiaAgent> {
 
   async function resume() {
     const stale = new Date(Date.now() - LEASE_MS)
-    const open: Exchange[] = await exchanges.find({ open: true }).sort({ updatedAt: 1 }).limit(100).toArray()
+    const forgetting: Exchange[] = await exchanges.find({ forgetting: true, updatedAt: { $lt: stale } }).limit(100).toArray()
+    for (const exchange of forgetting) hold.track(() => finishForgetting(exchange))
+    const open: Exchange[] = await exchanges.find({ open: true, ...LIVE }).sort({ updatedAt: 1 }).limit(100).toArray()
     for (const exchange of open) {
       if (exchange.state === 'connected' && exchange.updatedAt < stale) hold.track(() => send(exchange._id))
       if (!exchange.notified.includes(exchange.state)) report(exchange._id, exchange.state)
@@ -578,6 +612,18 @@ export async function createAgent(options: AgentOptions): Promise<UtopiaAgent> {
       if (!exchange) return null
       const { kind, state, error, expiresAt } = exchange
       return { id, kind, state, ...(error ? { error } : {}), ...(expiresAt ? { expiresAt } : {}) }
+    },
+    // Tracked, so that a /didcomm answer waits for it even if the handler doesn't
+    forget: (id: string) => hold.run(() => forget(id)),
+    async forgetOlderThan(date: Date) {
+      if (!(date instanceof Date) || Number.isNaN(date.getTime())) throw new Error('forgetOlderThan needs a date')
+      let count = 0
+      for (;;) {
+        const old: Exchange[] = await exchanges.find({ updatedAt: { $lt: date }, ...LIVE }).limit(100).toArray()
+        if (!old.length) return count
+        for (const { _id } of old) await hold.run(() => forget(_id))
+        count += old.length
+      }
     },
     async sign(credential: Json) {
       if (!identity.signer) throw new Error('this agent has no issuer key')

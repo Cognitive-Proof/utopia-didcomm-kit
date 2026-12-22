@@ -38,6 +38,9 @@ const { id, invitationUrl } = await agent.offerCredential({ kind: 'card', creden
 const { id, invitationUrl, challenge, expiresAt } = await agent.requestPresentation({ kind: 'login', query, domain: 'id.utopia-world.dev' })
 // Either one on an open connection: no invitation. `holder` refuses to issue to anyone else
 await agent.offerCredential({ kind: 'result', credential, connectionId, holder })
+// Delete everything kept for an exchange, or for all those with no news since a date
+await agent.forget(id)
+await agent.forgetOlderThan(new Date(Date.now() - 24 * 3600_000))
 ```
 
 `examples/office.ts` is a complete small service.
@@ -59,7 +62,14 @@ await agent.offerCredential({ kind: 'result', credential, connectionId, holder }
   (`POST /verify-presentation`) and treat anything but `verified: true` as a refusal.
 - **What it keeps.** `didcomm_exchanges` (no claims once an exchange ends), Credo's `didcomm_records` and
   `didcomm_keys` (encrypted), `status_indexes`. Presentations are deleted once `onResult` returns, and issued credentials
-  once the wallet acknowledges them. No transactions, change streams or `$lookup`.
+  once the wallet acknowledges them. The rest (state, connection, invitation, DIDs and keys) stays until you forget it.
+  No transactions, change streams or `$lookup`.
+- **Forgetting.** `agent.forget(id)` deletes the exchange, Credo's records and messages of it and, once no other
+  exchange uses its connection, the connection, invitation, DIDs and keys. In a handler, make it the last thing you do:
+  a handler that throws after it isn't called again. The wallet still gets its answer. `connectionId` is unusable
+  afterwards. Nothing expires by itself: call `agent.forgetOlderThan(date)` now and then for invitations nobody answered.
+- **Logs.** From the default level (`Warn`) no message contents are logged: ids, texts and stacks only. `logLevel: Debug`
+  and below do log them.
 - **/didcomm holds each answer** until the work the message started is done (your handlers included, up to 30 s), so it
   runs inside a request, as Cloud Run needs.
 

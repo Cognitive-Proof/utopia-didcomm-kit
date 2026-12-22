@@ -1,19 +1,34 @@
 // Holding /didcomm answers until the work a message started is done, so it all runs inside a request: Cloud Run
 // throttles the CPU between requests, and stops instances that have none. From AUTRA-guild's lib/issuer.ts.
+import { stackOf } from './log.js'
 import type { Express, NextFunction, Request, RequestHandler, Response } from 'express'
 
 const HOLD_MAX_MS = 30_000
 
 export class Hold {
   readonly #inFlight = new Set<Promise<unknown>>()
+  readonly #handling = new Set<Promise<void>>()
   readonly #handled = new WeakMap<Response, () => void>()
 
   /** Run work that nothing else waits for, but /didcomm answers do. */
   track(work: () => Promise<unknown>) {
     const promise = work()
-      .catch((error) => console.error('didcomm:', error))
+      .catch((error) => console.error(`didcomm: ${stackOf(error)}`))
       .finally(() => this.#inFlight.delete(promise))
     this.#inFlight.add(promise)
+  }
+
+  /** As track, for a caller that waits too, and gets the error. */
+  run<T>(work: () => Promise<T>): Promise<T> {
+    const promise = work()
+    const settled: Promise<unknown> = promise.catch(() => undefined).finally(() => this.#inFlight.delete(settled))
+    this.#inFlight.add(settled)
+    return promise
+  }
+
+  /** Resolves once Credo is done with the messages it is handling now, and so has answered them. Later ones don't count. */
+  async whenHandled() {
+    await Promise.all([...this.#handling])
   }
 
   /** Resolves once no tracked work is running (or after `timeoutMs`). */
@@ -61,9 +76,14 @@ export class Hold {
     const post = (route: string, ...handlers: RequestHandler[]) => {
       const last = handlers.pop()!
       const wrapped: RequestHandler = async (req, res, next) => {
+        let settle!: () => void
+        const handling = new Promise<void>((resolve) => (settle = resolve))
+        this.#handling.add(handling)
         try {
           await last(req, res, next)
         } finally {
+          this.#handling.delete(handling)
+          settle()
           this.#handled.get(res)?.()
         }
       }
