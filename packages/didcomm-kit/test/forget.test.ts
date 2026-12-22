@@ -7,7 +7,7 @@ import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest'
 
 import type { PresentationResult, StateEvent } from '../src/index.js'
 import { createLogger } from '../src/log.js'
-import { createWallet, type Wallet } from '../src/wallet.js'
+import { createWallet, type Wallet } from '@cognitive-proof/didcomm-test-wallet'
 import { card, contexts, issuerKeyPem, TYPE_ID } from './fixtures.js'
 import { dump, startService, withDecoded } from './service.js'
 

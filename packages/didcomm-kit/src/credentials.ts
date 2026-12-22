@@ -1,5 +1,5 @@
 // Selective-disclosure credentials and holder presentations, with Digital Bazaar's Data Integrity libraries
-// (docs/phase-4-contracts.md in utopia-world):
+// (FORMATS.md):
 //
 //   issuer   signs a base proof        ecdsa-sd-2023, P-256        signCredential
 //   holder   derives what it discloses ecdsa-sd-2023               deriveCredential

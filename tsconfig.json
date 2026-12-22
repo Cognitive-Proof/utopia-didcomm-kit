@@ -1,7 +1,10 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["ES2023", "DOM"],
+    "lib": [
+      "ES2023",
+      "DOM"
+    ],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "strict": true,
@@ -11,8 +14,26 @@
     "resolveJsonModule": true,
     "declaration": true,
     "sourceMap": true,
-    "types": ["node"],
-    "noEmit": true
+    "types": [
+      "node"
+    ],
+    "noEmit": true,
+    "paths": {
+      "@cognitive-proof/didcomm-kit": [
+        "./packages/didcomm-kit/src/index.ts"
+      ],
+      "@cognitive-proof/didcomm-kit/internal": [
+        "./packages/didcomm-kit/src/internal.ts"
+      ],
+      "@cognitive-proof/didcomm-test-wallet": [
+        "./packages/didcomm-test-wallet/src/index.ts"
+      ]
+    },
+    "inlineSources": true
   },
-  "include": ["src", "test", "examples"]
+  "include": [
+    "packages/*/src",
+    "packages/*/test",
+    "packages/*/examples"
+  ]
 }

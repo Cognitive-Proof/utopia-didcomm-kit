@@ -223,6 +223,7 @@ export class MongoKeyStorage implements NodeKeyManagementStorage {
   constructor(db: Db, walletKey: string, collection = 'didcomm_keys') {
     if (walletKey.length < 16) throw new Error('the wallet key must be at least 16 characters')
     this.#keys = db.collection(collection)
+    // The salt keeps the package's first name: with another, keys already in a database couldn't be read
     this.#secret = scryptSync(walletKey, 'utopia-didcomm-kit-kms-v1', 32)
   }
 

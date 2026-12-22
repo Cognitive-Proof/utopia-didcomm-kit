@@ -57,7 +57,7 @@ import {
 import type { Db } from './db.js'
 import { createDocumentLoader, type DocumentLoader, type HostMap, type Json } from './documents.js'
 import { purge } from './forget.js'
-import { checkQuery, type IssuerSide, SdVcFormatService, SdVpFormatService, type VerifierSide } from './formats.js'
+import { checkQuery, type FormatNames, type IssuerSide, SdVcFormatService, SdVpFormatService, type VerifierSide } from './formats.js'
 import { Hold } from './hold.js'
 import { type IssuerOptions, loadIdentity } from './identity.js'
 import { createLogger } from './log.js'
@@ -107,6 +107,11 @@ export type AgentOptions = {
   checkCredential?: (credential: Json) => unknown
   /** Published hosts served elsewhere, for local runs: { 'hospital.utopia-world.dev': 'http://localhost:4103' } */
   hosts?: HostMap
+  /**
+   * The names offers and requests go out with. Default 'cognitive-proof'; 'utopia' while there are wallets that only
+   * know the names before 0.2. Both are always understood, and answers use the names the other side started with.
+   */
+  formatNames?: FormatNames
   /** Default Warn. From Info up, no message contents are logged; Debug and below log them. */
   logLevel?: LogLevel
 }
@@ -176,7 +181,7 @@ const BEFORE: Record<State, State[]> = {
   failed: ['invited', 'connected', 'offered', 'requested', 'issued'],
 }
 
-export type UtopiaAgent = {
+export type KitAgent = {
   readonly did: string
   readonly didDocument: Json
   /** Contexts, the agent's own DID, did:key and did:web; nothing else. */
@@ -220,7 +225,7 @@ class IssuanceRefused extends Error {
   }
 }
 
-export async function createAgent(options: AgentOptions): Promise<UtopiaAgent> {
+export async function createAgent(options: AgentOptions): Promise<KitAgent> {
   const publicUrl = options.publicUrl.replace(/\/$/, '')
   const identity = await loadIdentity(publicUrl, options.issuer)
   const documentLoader = createDocumentLoader({ contexts: options.contexts, didDocuments: { [identity.did]: identity.didDocument }, hosts: options.hosts })
@@ -312,7 +317,7 @@ export async function createAgent(options: AgentOptions): Promise<UtopiaAgent> {
     if (state === 'declined' || state === 'failed') return { id, kind, declined: true, ...(error ? { error } : {}), ...(connectionId ? { connectionId } : {}) }
     if (state !== 'presented') return undefined
     const data = await credo.didcomm.proofs.getFormatData(exchange.credoId!)
-    const presentation = (data.presentation as { utopiaSdVp?: Presentation } | undefined)?.utopiaSdVp
+    const presentation = (data.presentation as { sdVp?: Presentation } | undefined)?.sdVp
     if (!presentation) throw new Error(`the presentation for ${id} is gone`)
     return { id, kind, presentation, holder: exchange.holder!, challenge: exchange.challenge, domain: exchange.domain, connectionId: connectionId! }
   }
@@ -428,11 +433,11 @@ export async function createAgent(options: AgentOptions): Promise<UtopiaAgent> {
         connections: { autoAcceptConnections: true, autoCreateConnectionOnFirstMessage: true },
         credentials: {
           autoAcceptCredentials: DidCommAutoAcceptCredential.ContentApproved,
-          credentialProtocols: [new DidCommCredentialV2Protocol({ credentialFormats: [new SdVcFormatService({ issuer: issuerSide })] })],
+          credentialProtocols: [new DidCommCredentialV2Protocol({ credentialFormats: [new SdVcFormatService({ issuer: issuerSide, formatNames: options.formatNames })] })],
         },
         proofs: {
           autoAcceptProofs: DidCommAutoAcceptProof.ContentApproved,
-          proofProtocols: [new DidCommProofV2Protocol({ proofFormats: [new SdVpFormatService({ verifier: verifierSide })] })],
+          proofProtocols: [new DidCommProofV2Protocol({ proofFormats: [new SdVpFormatService({ verifier: verifierSide, formatNames: options.formatNames })] })],
         },
         mediator: false,
         mediationRecipient: false,
@@ -496,7 +501,7 @@ export async function createAgent(options: AgentOptions): Promise<UtopiaAgent> {
         await credo.didcomm.credentials.offerCredential({
           connectionId: connectionId!,
           protocolVersion: 'v2',
-          credentialFormats: { utopiaSdVc: { exchangeId: id, credential, challenge, domain } } as never,
+          credentialFormats: { sdVc: { exchangeId: id, credential, challenge, domain } } as never,
         })
         await moveTo(exchange, 'offered')
       } else {
@@ -504,7 +509,7 @@ export async function createAgent(options: AgentOptions): Promise<UtopiaAgent> {
         await credo.didcomm.proofs.requestProof({
           connectionId: connectionId!,
           protocolVersion: 'v2',
-          proofFormats: { utopiaSdVp: { exchangeId: id, query, challenge, domain } } as never,
+          proofFormats: { sdVp: { exchangeId: id, query, challenge, domain } } as never,
         })
         await moveTo(exchange, 'requested')
       }
@@ -637,5 +642,5 @@ export async function createAgent(options: AgentOptions): Promise<UtopiaAgent> {
     },
   }
   await resume()
-  return agent as unknown as UtopiaAgent
+  return agent as unknown as KitAgent
 }

@@ -5,7 +5,7 @@ import path from 'node:path'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import { createStatusList, type PresentationResult, readStatus, type StateEvent, verifyCredential, verifyPresentation } from '../src/index.js'
-import { createWallet, type Wallet, type WalletOptions } from '../src/wallet.js'
+import { createWallet, type Wallet, type WalletOptions } from '@cognitive-proof/didcomm-test-wallet'
 import { card, contexts, issuerKeyPem, TYPE_ID } from './fixtures.js'
 import { dump, startService } from './service.js'
 

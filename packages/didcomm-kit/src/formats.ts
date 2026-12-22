@@ -1,4 +1,4 @@
-// The five utopia/…@v1 attachment formats (docs/phase-4-contracts.md in utopia-world), as Credo format services for
+// The five attachment formats (FORMATS.md), as Credo format services for
 // Issue Credential 2.0 and Present Proof 2.0. They read and write attachments; what an agent does about them (which
 // challenge it sent, how it signs, what it keeps) comes in through the `sides`: a service's in agent.ts, a wallet's
 // in wallet.ts.
@@ -17,18 +17,32 @@ import {
   type DidCommProofFormat,
   type DidCommProofFormatService,
   DidCommProofFormatSpec,
+  DidCommRequestPresentationV2Message,
 } from '@credo-ts/didcomm'
 
 import type { Credential, Presentation, QueryItem } from './credentials.js'
 import type { Json } from './documents.js'
 
-export const FORMATS = {
-  offer: 'utopia/sd-vc-offer@v1',
-  request: 'utopia/sd-vc-request@v1',
-  credential: 'utopia/sd-vc@v1',
-  presentationRequest: 'utopia/sd-vp-request@v1',
-  presentation: 'utopia/sd-vp@v1',
-} as const
+const named = <P extends string>(prefix: P) =>
+  ({
+    offer: `${prefix}/sd-vc-offer@v1`,
+    request: `${prefix}/sd-vc-request@v1`,
+    credential: `${prefix}/sd-vc@v1`,
+    presentationRequest: `${prefix}/sd-vp-request@v1`,
+    presentation: `${prefix}/sd-vp@v1`,
+  }) as const
+export const FORMATS = named('cognitive-proof')
+/** The names before 0.2. The attachments are the same. */
+export const LEGACY_FORMATS = named('utopia')
+export type FormatNames = 'cognitive-proof' | 'utopia'
+
+type Kind = keyof typeof FORMATS
+type Names = Record<Kind, string>
+const is = (format: string, ...kinds: Kind[]) => kinds.some((kind) => format === FORMATS[kind] || format === LEGACY_FORMATS[kind])
+/** The names to answer in: those the exchange was started with. */
+const namesLike = (format: string): Names => (Object.values<string>(LEGACY_FORMATS).includes(format) ? LEGACY_FORMATS : FORMATS)
+/** The names to start an exchange with. */
+const namesOf = (names: FormatNames = 'cognitive-proof'): Names => (names === 'utopia' ? LEGACY_FORMATS : FORMATS)
 
 export type OfferData = { credential: Json; challenge: string; domain: string }
 export type PresentationRequestData = { query: QueryItem[]; challenge: string; domain: string }
@@ -41,7 +55,7 @@ const read = <T>(attachment: DidCommAttachment): T => {
   return data
 }
 const unsupported = (what: string) => async (): Promise<never> => {
-  throw new Error(`${what} is not part of the utopia formats`)
+  throw new Error(`${what} is not part of these formats`)
 }
 const text = (value: unknown, name: string) => {
   if (typeof value !== 'string' || !value) throw new Error(`the attachment has no ${name}`)
@@ -51,8 +65,8 @@ const text = (value: unknown, name: string) => {
 // ---- Issue Credential 2.0 ------------------------------------------------------------------------------------------
 
 export type SdVcFormat = DidCommCredentialFormat & {
-  formatKey: 'utopiaSdVc'
-  credentialRecordType: 'UtopiaCredential'
+  formatKey: 'sdVc'
+  credentialRecordType: 'SdVcCredential'
   credentialFormats: {
     createProposal: never
     acceptProposal: never
@@ -80,10 +94,10 @@ export type HolderSide = {
 }
 
 export class SdVcFormatService implements DidCommCredentialFormatService<SdVcFormat> {
-  readonly formatKey = 'utopiaSdVc' as const
-  readonly credentialRecordType = 'UtopiaCredential' as const
+  readonly formatKey = 'sdVc' as const
+  readonly credentialRecordType = 'SdVcCredential' as const
 
-  constructor(private readonly sides: { issuer?: IssuerSide; holder?: HolderSide }) {}
+  constructor(private readonly sides: { issuer?: IssuerSide; holder?: HolderSide; formatNames?: FormatNames }) {}
 
   #issuer() {
     if (!this.sides.issuer) throw new Error('this agent does not issue credentials')
@@ -104,11 +118,11 @@ export class SdVcFormatService implements DidCommCredentialFormatService<SdVcFor
   createRequest = unsupported('a request without an offer')
 
   async createOffer(_: AgentContext, options: Parameters<DidCommCredentialFormatService<SdVcFormat>['createOffer']>[1]) {
-    const payload = options.credentialFormats.utopiaSdVc
+    const payload = options.credentialFormats.sdVc
     if (!payload) throw new Error('nothing to offer')
     const { exchangeId, credential, challenge, domain } = payload
     await this.#issuer().offering(exchangeId, options.credentialExchangeRecord)
-    return this.#make(FORMATS.offer, { credential, challenge, domain } satisfies OfferData, options.attachmentId)
+    return this.#make(namesOf(this.sides.formatNames).offer, { credential, challenge, domain } satisfies OfferData, options.attachmentId)
   }
 
   async processOffer(_: AgentContext, { attachment }: { attachment: DidCommAttachment }) {
@@ -119,36 +133,42 @@ export class SdVcFormatService implements DidCommCredentialFormatService<SdVcFor
     if (offer.credential === null || typeof offer.credential !== 'object') throw new Error('the offer has no credential')
   }
 
-  async acceptOffer(_: AgentContext, options: { attachmentId?: string; offerAttachment: DidCommAttachment }) {
-    return this.#make(FORMATS.request, await this.#holder().request(read<OfferData>(options.offerAttachment)), options.attachmentId)
+  async acceptOffer(
+    agentContext: AgentContext,
+    options: { attachmentId?: string; credentialExchangeRecord: DidCommCredentialExchangeRecord; offerAttachment: DidCommAttachment },
+  ) {
+    const { names } = await this.#offer(agentContext, options.credentialExchangeRecord, DidCommMessageRole.Receiver)
+    return this.#make(names.request, await this.#holder().request(read<OfferData>(options.offerAttachment)), options.attachmentId)
   }
 
   async processRequest(agentContext: AgentContext, options: { attachment: DidCommAttachment; credentialExchangeRecord: DidCommCredentialExchangeRecord }) {
-    const offer = await this.#offer(agentContext, options.credentialExchangeRecord)
+    const { offer } = await this.#offer(agentContext, options.credentialExchangeRecord, DidCommMessageRole.Sender)
     await this.#issuer().checkRequest(options.credentialExchangeRecord, read<Presentation>(options.attachment), offer)
   }
 
-  // Credo doesn't hand processRequest the offer: get it from the exchange. Without one there is nothing to request.
-  async #offer(agentContext: AgentContext, record: DidCommCredentialExchangeRecord) {
+  // Credo doesn't hand processRequest the offer, or anyone its format's name: get them from the exchange. Without an
+  // offer there is nothing to request.
+  async #offer(agentContext: AgentContext, record: DidCommCredentialExchangeRecord, role: DidCommMessageRole) {
     const message = await agentContext.dependencyManager.resolve(DidCommMessageRepository).findAgentMessage(agentContext, {
       associatedRecordId: record.id,
       messageClass: DidCommOfferCredentialV2Message,
-      role: DidCommMessageRole.Sender,
+      role,
     })
-    const spec = message?.formats.find((f) => f.format === FORMATS.offer)
+    const spec = message?.formats.find((f) => is(f.format, 'offer'))
     const attachment = message?.offerAttachments.find((a) => a.id === spec?.attachmentId)
-    if (!attachment) throw new Error('nothing was offered')
-    return read<OfferData>(attachment)
+    if (!spec || !attachment) throw new Error('nothing was offered')
+    return { offer: read<OfferData>(attachment), names: namesLike(spec.format) }
   }
 
   async acceptRequest(
-    _: AgentContext,
+    agentContext: AgentContext,
     options: { attachmentId?: string; credentialExchangeRecord: DidCommCredentialExchangeRecord; offerAttachment?: DidCommAttachment; requestAttachment: DidCommAttachment },
   ) {
     if (!options.offerAttachment) throw new Error('nothing was offered')
+    const { names } = await this.#offer(agentContext, options.credentialExchangeRecord, DidCommMessageRole.Sender)
     // What is signed is what was offered, whatever the request says
     const credential = await this.#issuer().issue(options.credentialExchangeRecord, read<Presentation>(options.requestAttachment), read<OfferData>(options.offerAttachment))
-    return this.#make(FORMATS.credential, credential, options.attachmentId)
+    return this.#make(names.credential, credential, options.attachmentId)
   }
 
   async processCredential(
@@ -180,14 +200,14 @@ export class SdVcFormatService implements DidCommCredentialFormatService<SdVcFor
   async deleteCredentialById() {}
 
   supportsFormat(format: string) {
-    return format === FORMATS.offer || format === FORMATS.request || format === FORMATS.credential
+    return is(format, 'offer', 'request', 'credential')
   }
 }
 
 // ---- Present Proof 2.0 ---------------------------------------------------------------------------------------------
 
 export type SdVpFormat = DidCommProofFormat & {
-  formatKey: 'utopiaSdVp'
+  formatKey: 'sdVp'
   proofFormats: {
     createProposal: never
     acceptProposal: never
@@ -207,9 +227,9 @@ export type VerifierSide = {
 export type PresenterSide = { present(request: PresentationRequestData): Promise<Presentation> }
 
 export class SdVpFormatService implements DidCommProofFormatService<SdVpFormat> {
-  readonly formatKey = 'utopiaSdVp' as const
+  readonly formatKey = 'sdVp' as const
 
-  constructor(private readonly sides: { verifier?: VerifierSide; presenter?: PresenterSide }) {}
+  constructor(private readonly sides: { verifier?: VerifierSide; presenter?: PresenterSide; formatNames?: FormatNames }) {}
 
   #verifier() {
     if (!this.sides.verifier) throw new Error('this agent does not ask for presentations')
@@ -231,11 +251,11 @@ export class SdVpFormatService implements DidCommProofFormatService<SdVpFormat> 
   selectCredentialsForRequest = unsupported('credential selection')
 
   async createRequest(_: AgentContext, options: Parameters<DidCommProofFormatService<SdVpFormat>['createRequest']>[1]) {
-    const payload = options.proofFormats.utopiaSdVp
+    const payload = options.proofFormats.sdVp
     if (!payload) throw new Error('nothing to ask for')
     const { exchangeId, query, challenge, domain } = payload
     await this.#verifier().requesting(exchangeId, options.proofRecord)
-    return this.#make(FORMATS.presentationRequest, { query, challenge, domain } satisfies PresentationRequestData, options.attachmentId)
+    return this.#make(namesOf(this.sides.formatNames).presentationRequest, { query, challenge, domain } satisfies PresentationRequestData, options.attachmentId)
   }
 
   async processRequest(_: AgentContext, { attachment }: { attachment: DidCommAttachment }) {
@@ -246,8 +266,15 @@ export class SdVpFormatService implements DidCommProofFormatService<SdVpFormat> 
     checkQuery(request.query)
   }
 
-  async acceptRequest(_: AgentContext, options: { attachmentId?: string; requestAttachment: DidCommAttachment }) {
-    return this.#make(FORMATS.presentation, await this.#presenter().present(read<PresentationRequestData>(options.requestAttachment)), options.attachmentId)
+  async acceptRequest(agentContext: AgentContext, options: { attachmentId?: string; proofRecord: DidCommProofExchangeRecord; requestAttachment: DidCommAttachment }) {
+    const message = await agentContext.dependencyManager.resolve(DidCommMessageRepository).findAgentMessage(agentContext, {
+      associatedRecordId: options.proofRecord.id,
+      messageClass: DidCommRequestPresentationV2Message,
+      role: DidCommMessageRole.Receiver,
+    })
+    const spec = message?.formats.find((f) => is(f.format, 'presentationRequest'))
+    if (!spec) throw new Error('nothing was asked for')
+    return this.#make(namesLike(spec.format).presentation, await this.#presenter().present(read<PresentationRequestData>(options.requestAttachment)), options.attachmentId)
   }
 
   async processPresentation(_: AgentContext, options: { attachment: DidCommAttachment; requestAttachment: DidCommAttachment; proofRecord: DidCommProofExchangeRecord }) {
@@ -265,7 +292,7 @@ export class SdVpFormatService implements DidCommProofFormatService<SdVpFormat> 
     return true
   }
   supportsFormat(format: string) {
-    return format === FORMATS.presentationRequest || format === FORMATS.presentation
+    return is(format, 'presentationRequest', 'presentation')
   }
 }
 

@@ -1,0 +1,64 @@
+{
+  "name": "@cognitive-proof/didcomm-kit",
+  "version": "0.2.0",
+  "description": "Issue and ask for selective-disclosure W3C credentials (ecdsa-sd-2023) over DIDComm v2 with Credo: exchange state in MongoDB, and status lists",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com",
+    "access": "restricted"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Cognitive-Proof/utopia-didcomm-kit.git",
+    "directory": "packages/didcomm-kit"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./shacl": {
+      "types": "./dist/shacl.d.ts",
+      "default": "./dist/shacl.js"
+    },
+    "./internal": {
+      "types": "./dist/internal.d.ts",
+      "default": "./dist/internal.js"
+    }
+  },
+  "files": [
+    "dist",
+    "FORMATS.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "@digitalbazaar/credentials-context": "3.2.0",
+    "@digitalbazaar/data-integrity": "2.5.0",
+    "@digitalbazaar/data-integrity-context": "2.0.1",
+    "@digitalbazaar/ecdsa-multikey": "1.8.0",
+    "@digitalbazaar/ecdsa-rdfc-2019-cryptosuite": "1.3.0",
+    "@digitalbazaar/ecdsa-sd-2023-cryptosuite": "3.4.1",
+    "@digitalbazaar/ed25519-multikey": "1.3.1",
+    "@digitalbazaar/eddsa-rdfc-2022-cryptosuite": "1.3.0",
+    "@digitalbazaar/multikey-context": "2.0.1",
+    "@digitalbazaar/vc-bitstring-status-list": "2.0.1",
+    "@zazuko/env": "3.0.6",
+    "jsonld": "9.0.0",
+    "jsonld-signatures": "11.6.0",
+    "n3": "2.13.12",
+    "rdf-validate-shacl": "0.7.0",
+    "reflect-metadata": "0.2.2"
+  },
+  "peerDependencies": {
+    "@credo-ts/core": "0.8.0-alpha-20261203095846",
+    "@credo-ts/didcomm": "0.8.0-alpha-20261203095846",
+    "@credo-ts/node": "0.8.0-alpha-20261203095846"
+  }
+}

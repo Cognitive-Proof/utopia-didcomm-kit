@@ -1,9 +1,9 @@
 // The smallest service: issues a card and asks for its number back. With MongoDB on MONGODB_URI:
 //
-//   npx tsx examples/office.ts
-//   export UTOPIA_HOSTS=example.org=http://localhost:4199   # where the wallet gets the context
-//   bin/utopia-wallet.js accept  "$(curl -s -XPOST localhost:4199/offer)"
-//   bin/utopia-wallet.js present "$(curl -s -XPOST localhost:4199/login)"
+//   npx tsx packages/didcomm-kit/examples/office.ts
+//   export WALLET_HOSTS=example.org=http://localhost:4199   # where the wallet gets the context
+//   npx didcomm-test-wallet accept  "$(curl -s -XPOST localhost:4199/offer)"
+//   npx didcomm-test-wallet present "$(curl -s -XPOST localhost:4199/login)"
 import { generateKeyPairSync } from 'node:crypto'
 
 import express from 'express'

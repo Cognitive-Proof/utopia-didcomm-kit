@@ -1,22 +1,23 @@
-// utopia-wallet: the headless holder, on the command line. See the README.
+// didcomm-test-wallet: the headless holder, on the command line. See the README.
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 
-import type { HostMap } from './documents.js'
-import { createWallet, type OfferView, type Outcome, type RequestView } from './wallet.js'
+import type { HostMap } from '@cognitive-proof/didcomm-kit/internal'
 
-const USAGE = `utopia-wallet: a headless wallet for Utopia World's credentials
+import { createWallet, type OfferView, type Outcome, type RequestView } from './index.js'
 
-  utopia-wallet accept <invitation>              take the credential offered
-  utopia-wallet present <invitation>             show what is asked for (after printing it)
-  utopia-wallet present <invitation> --decline   refuse
-  utopia-wallet list                             the credentials held
-  utopia-wallet listen                           stay online for connections already made
-  utopia-wallet did                              the holder's DID
+const USAGE = `didcomm-test-wallet: a headless wallet for selective-disclosure credentials over DIDComm v2
+
+  didcomm-test-wallet accept <invitation>              take the credential offered
+  didcomm-test-wallet present <invitation>             show what is asked for (after printing it)
+  didcomm-test-wallet present <invitation> --decline   refuse
+  didcomm-test-wallet list                             the credentials held
+  didcomm-test-wallet listen                           stay online for connections already made
+  didcomm-test-wallet did                              the holder's DID
 
 Options
-  --wallet <dir>     the wallet's folder            WALLET_DIR, default ~/.utopia-wallet
+  --wallet <dir>     the wallet's folder            WALLET_DIR, default ~/.didcomm-test-wallet
   --timeout <s>      how long to wait               default 60
   --also-present     accept, listen: also answer presentation requests
   --also-accept      present, listen: also take credentials offered afterwards
@@ -27,7 +28,7 @@ Environment
   WALLET_KEY            encrypts the wallet's keys (default: a random key kept in the folder)
   MEDIATOR_INVITATION   enroll with this mediator (once; single use). Without one, the wallet listens on a local port
   WALLET_HOST, WALLET_PORT   direct only: how services reach this wallet (default 127.0.0.1 and a free port)
-  UTOPIA_HOSTS          published hosts served elsewhere: citizens.utopia-world.dev=http://localhost:4101,…
+  WALLET_HOSTS          published hosts served elsewhere: office.example=http://localhost:4101,…
 
 Exit status: 0 done, 1 failed or refused by the other side, 2 usage, 3 declined by this wallet`
 
@@ -64,12 +65,12 @@ if (!command || !['accept', 'present', 'list', 'listen', 'did'].includes(command
 if ((command === 'accept' || command === 'present') && !invitation) usage(`${command} needs an invitation`)
 
 const hosts: HostMap = Object.fromEntries(
-  (process.env.UTOPIA_HOSTS ?? '')
+  (process.env.WALLET_HOSTS ?? '')
     .split(',')
     .filter(Boolean)
     .map((pair) => {
       const at = pair.indexOf('=')
-      if (at < 1) usage(`UTOPIA_HOSTS: ${pair} is not host=origin`)
+      if (at < 1) usage(`WALLET_HOSTS: ${pair} is not host=origin`)
       return [pair.slice(0, at).trim(), pair.slice(at + 1).trim()]
     }),
 )
@@ -125,7 +126,7 @@ function report(outcome: Outcome): number {
 
 async function main(): Promise<number> {
   const wallet = await createWallet({
-    dir: path.resolve(flags.wallet ?? process.env.WALLET_DIR ?? path.join(homedir(), '.utopia-wallet')),
+    dir: path.resolve(flags.wallet ?? process.env.WALLET_DIR ?? path.join(homedir(), '.didcomm-test-wallet')),
     walletKey: process.env.WALLET_KEY,
     mediatorInvitation: process.env.MEDIATOR_INVITATION,
     host: process.env.WALLET_HOST,

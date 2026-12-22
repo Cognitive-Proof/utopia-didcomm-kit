@@ -1,0 +1,45 @@
+{
+  "name": "@cognitive-proof/didcomm-test-wallet",
+  "version": "0.2.0",
+  "description": "A headless holder wallet for testing services built on @cognitive-proof/didcomm-kit: a library and a command",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com",
+    "access": "restricted"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Cognitive-Proof/utopia-didcomm-kit.git",
+    "directory": "packages/didcomm-test-wallet"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "didcomm-test-wallet": "bin/didcomm-test-wallet.js"
+  },
+  "files": [
+    "dist",
+    "bin"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "@cognitive-proof/didcomm-kit": "0.2.0",
+    "reflect-metadata": "0.2.2"
+  },
+  "peerDependencies": {
+    "@credo-ts/core": "0.8.0-alpha-20261203095846",
+    "@credo-ts/didcomm": "0.8.0-alpha-20261203095846",
+    "@credo-ts/node": "0.8.0-alpha-20261203095846"
+  }
+}

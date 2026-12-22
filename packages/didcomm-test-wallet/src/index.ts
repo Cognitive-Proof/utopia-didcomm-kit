@@ -30,23 +30,35 @@ import { agentDependencies, DidCommHttpInboundTransport, NodeKeyManagementServic
 
 import {
   atPointer,
+  createDocumentLoader,
   type Credential,
   credentialTypeIds,
   deriveCredential,
+  didKeyDocument,
+  fetchJson,
+  type HolderSide,
+  type HostMap,
   issuerOf,
+  type Json,
   MANDATORY_POINTERS,
+  MongoKeyStorage,
+  MongoStorageModule,
+  MongoStorageService,
+  type OfferData,
   type Presentation,
+  type PresentationRequestData,
+  type PresenterSide,
   type QueryItem,
   reportText,
+  SdVcFormatService,
+  SdVpFormatService,
   type Signer,
   signPresentation,
   verifyBaseCredential,
-} from './credentials.js'
-import { createDocumentLoader, didKeyDocument, fetchJson, type HostMap, type Json } from './documents.js'
+} from '@cognitive-proof/didcomm-kit/internal'
+
 import { FileDb } from './file-db.js'
-import { type HolderSide, type OfferData, type PresentationRequestData, type PresenterSide, SdVcFormatService, SdVpFormatService } from './formats.js'
 import { useRouteProofs } from './mediator-route.js'
-import { MongoKeyStorage, MongoStorageModule, MongoStorageService } from './storage.js'
 
 export type StoredCredential = { id: string; types: string[]; receivedAt: string; credential: Credential }
 export type Disclosure = {
@@ -279,9 +291,9 @@ async function open(options: WalletOptions, db: FileDb): Promise<Wallet> {
     const { id, state, connectionId = '', errorMessage } = payload.credentialExchangeRecord
     const act = async () => {
       if (state === DidCommCredentialState.OfferReceived) {
-        const { offer } = (await credo.didcomm.credentials.getFormatData(id)) as { offer?: { utopiaSdVc?: OfferData } }
+        const { offer } = (await credo.didcomm.credentials.getFormatData(id)) as { offer?: { sdVc?: OfferData } }
         const goal = await goalOf(connectionId)
-        const view = { connectionId, ...(goal ? { goal } : {}), credential: offer!.utopiaSdVc!.credential }
+        const view = { connectionId, ...(goal ? { goal } : {}), credential: offer!.sdVc!.credential }
         if (await (options.onOffer ?? (() => false))(view)) await credo.didcomm.credentials.acceptOffer({ credentialExchangeRecordId: id })
         else {
           await credo.didcomm.credentials.declineOffer({ credentialExchangeRecordId: id, sendProblemReport: true, problemReportDescription: 'Offer declined' })
@@ -300,8 +312,8 @@ async function open(options: WalletOptions, db: FileDb): Promise<Wallet> {
     const { id, state, connectionId = '', errorMessage } = payload.proofRecord
     const act = async () => {
       if (state === DidCommProofState.RequestReceived) {
-        const { request } = (await credo.didcomm.proofs.getFormatData(id)) as { request?: { utopiaSdVp?: PresentationRequestData } }
-        const { query, domain } = request!.utopiaSdVp!
+        const { request } = (await credo.didcomm.proofs.getFormatData(id)) as { request?: { sdVp?: PresentationRequestData } }
+        const { query, domain } = request!.sdVp!
         const goal = await goalOf(connectionId)
         const view: RequestView = { connectionId, ...(goal ? { goal } : {}), domain, disclosures: await preview(query) }
         const lacking = view.disclosures.find((d) => !d.credentialId)
@@ -341,7 +353,7 @@ async function open(options: WalletOptions, db: FileDb): Promise<Wallet> {
 
   if (mediated) {
     if (!(await enrolled())) {
-      const { connectionRecord: mediator } = await credo.didcomm.oob.receiveInvitationFromUrl(options.mediatorInvitation!, { label: options.label ?? 'utopia-wallet' })
+      const { connectionRecord: mediator } = await credo.didcomm.oob.receiveInvitationFromUrl(options.mediatorInvitation!, { label: options.label ?? 'didcomm-test-wallet' })
       if (!mediator) throw new Error('the mediator invitation made no connection')
       // The mediator answers every control message on the same request, and requires return_route: all
       await credo.didcomm.connections.sendPing(mediator.id, { responseRequested: false, withReturnRouting: true })
@@ -360,7 +372,7 @@ async function open(options: WalletOptions, db: FileDb): Promise<Wallet> {
     preview,
     remove: (id) => credo.genericRecords.deleteById(id),
     async connect(invitationUrl) {
-      const { connectionRecord } = await credo.didcomm.oob.receiveInvitationFromUrl(invitationUrl, { label: options.label ?? 'utopia-wallet' })
+      const { connectionRecord } = await credo.didcomm.oob.receiveInvitationFromUrl(invitationUrl, { label: options.label ?? 'didcomm-test-wallet' })
       if (!connectionRecord) throw new Error('the invitation made no connection')
       // Out-of-band 2.0 has no handshake: our first message is what makes the service's side of the connection
       await credo.didcomm.connections.sendPing(connectionRecord.id, { responseRequested: false })

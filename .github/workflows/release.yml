@@ -1,0 +1,107 @@
+# Tests every push; a tag v<version> also publishes both packages, privately, to GitHub Packages. See README.md.
+name: Test and release
+on:
+  push:
+    branches: [main, 'release/**']
+    tags: ['v*']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mongo:
+        image: mongo:8
+        ports: ['27101:27017']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: read, packages: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, registry-url: 'https://npm.pkg.github.com', scope: '@cognitive-proof' }
+      - name: The tag is both packages' version, and the wallet's kit
+        run: |
+          node -e '
+            const read = (p) => JSON.parse(require("fs").readFileSync(`packages/${p}/package.json`))
+            const kit = read("didcomm-kit"), wallet = read("didcomm-test-wallet"), tag = process.env.GITHUB_REF_NAME.slice(1)
+            if (![kit.version, wallet.version, wallet.dependencies[kit.name]].every((v) => v === tag)) throw Error(`not all ${tag}`)'
+      - run: npm ci
+      # In this order: the wallet's build uses the kit's
+      - run: |
+          case "$GITHUB_REF_NAME" in *-*) TAG=next ;; *) TAG=latest ;; esac
+          npm run build
+          npm publish -w @cognitive-proof/didcomm-kit --tag "$TAG"
+          npm publish -w @cognitive-proof/didcomm-test-wallet --tag "$TAG"
+        env: { NODE_AUTH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+  install:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { packages: read }
+    services:
+      mongo:
+        image: mongo:8
+        ports: ['27101:27017']
+    steps:
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, registry-url: 'https://npm.pkg.github.com', scope: '@cognitive-proof' }
+      - name: Install what was published in an empty project, and issue a credential with it
+        env: { NODE_AUTH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+        run: |
+          V=${GITHUB_REF_NAME#v}
+          npm init -y >/dev/null && npm pkg set type=module
+          npm install "@cognitive-proof/didcomm-kit@$V" "@cognitive-proof/didcomm-test-wallet@$V" express mongodb
+          test "$(find node_modules -path '*@credo-ts/core/package.json' | wc -l)" = 1
+          npx didcomm-test-wallet --help | head -1
+          cat > try.js <<'JS'
+          import { generateKeyPairSync } from 'node:crypto'
+          import { mkdtempSync } from 'node:fs'
+          import express from 'express'
+          import { MongoClient } from 'mongodb'
+          import { createAgent } from '@cognitive-proof/didcomm-kit'
+          import '@cognitive-proof/didcomm-kit/shacl'
+          import { createWallet } from '@cognitive-proof/didcomm-test-wallet'
+          const url = 'https://example.org/contexts/Card/v1.jsonld'
+          const contexts = { [url]: { '@context': { CardCredential: 'https://example.org/vocab/CardCredential', number: 'https://example.org/vocab/number' } } }
+          const mongo = await new MongoClient('mongodb://127.0.0.1:27101').connect()
+          const app = express()
+          const server = app.listen(4199)
+          const agent = await createAgent({
+            app, publicUrl: 'http://localhost:4199', db: mongo.db('try'), walletKey: 'only-for-this-run', label: 'Try', contexts,
+            issuer: { privateKeyPem: generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ type: 'pkcs8', format: 'pem' }) },
+            onState: { default: () => {} },
+          })
+          const wallet = await createWallet({ dir: mkdtempSync('wallet-'), contexts, onOffer: () => true })
+          const { invitationUrl } = await agent.offerCredential({
+            credential: {
+              '@context': ['https://www.w3.org/ns/credentials/v2', url], type: ['VerifiableCredential', 'CardCredential'], issuer: agent.did,
+              validFrom: new Date(Date.now() - 5000).toISOString(), validUntil: new Date(Date.now() + 86400000).toISOString(),
+              credentialStatus: { id: 'https://example.org/status/1#1', type: 'BitstringStatusListEntry', statusPurpose: 'revocation', statusListIndex: '1', statusListCredential: 'https://example.org/status/1' },
+              credentialSubject: { number: '42' },
+            },
+          })
+          const outcome = await wallet.next(await wallet.connect(invitationUrl))
+          console.log(outcome.type)
+          process.exit(outcome.type === 'received' ? 0 : 1)
+          JS
+          node try.js
+      - name: The packages are private
+        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+        run: |
+          for p in didcomm-kit didcomm-test-wallet; do
+            test "$(gh api "/orgs/$GITHUB_REPOSITORY_OWNER/packages/npm/$p" --jq .visibility)" = private
+          done

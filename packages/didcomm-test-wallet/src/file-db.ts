@@ -3,7 +3,7 @@
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs'
 import path from 'node:path'
 
-import type { Db } from './db.js'
+import type { Db } from '@cognitive-proof/didcomm-kit/internal'
 
 type Doc = { _id: string; [key: string]: any }
 type Filter = Record<string, any>
