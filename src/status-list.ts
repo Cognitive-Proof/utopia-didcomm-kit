@@ -2,7 +2,7 @@
 // those are revoked. Indexes are random, so an index says nothing about when a credential was issued.
 import { randomInt } from 'node:crypto'
 
-import { createCredential, createList } from '@digitalbazaar/vc-bitstring-status-list'
+import { createCredential, createList, decodeList } from '@digitalbazaar/vc-bitstring-status-list'
 
 import type { Credential } from './credentials.js'
 import type { Db } from './db.js'
@@ -96,4 +96,10 @@ export function createStatusList({ db, issuer, url, sign }: StatusListOptions): 
       return (await signed.credential) as Credential
     },
   }
+}
+
+/** What a published list says about an index. Check the list's proof first (verifyCredential). */
+export async function readStatus(list: Json, index: number | string): Promise<boolean> {
+  const { encodedList } = list.credentialSubject as { encodedList: string }
+  return (await decodeList({ encodedList })).getStatus(Number(index)) as boolean
 }

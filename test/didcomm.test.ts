@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
-import { createStatusList, type PresentationResult, type StateEvent, verifyCredential, verifyPresentation } from '../src/index.js'
+import { createStatusList, type PresentationResult, readStatus, type StateEvent, verifyCredential, verifyPresentation } from '../src/index.js'
 import { createWallet, type Wallet, type WalletOptions } from '../src/wallet.js'
 import { card, contexts, issuerKeyPem, TYPE_ID } from './fixtures.js'
 import { startService } from './service.js'
@@ -213,17 +213,15 @@ test('the status list: random indexes, one-way revocation, a signed list', async
   const list = createStatusList({ db: service.db, issuer: service.agent.did, url, sign: service.agent.sign })
   const [a, b] = [await list.allocate(), await list.allocate()]
   expect(a.entry).toEqual({ id: `${url}#${a.index}`, type: 'BitstringStatusListEntry', statusPurpose: 'revocation', statusListIndex: String(a.index), statusListCredential: url })
-  const { decodeList } = await import('@digitalbazaar/vc-bitstring-status-list')
-  const read = async () => {
+  const read = async (index: number) => {
     const credential = await list.credential()
     expect(await verifyCredential(credential, service.agent.documentLoader)).toEqual({ verified: true })
-    return decodeList({ encodedList: credential.credentialSubject.encodedList })
+    return readStatus(credential, index)
   }
-  expect((await read()).getStatus(a.index)).toBe(false)
+  expect(await read(a.index)).toBe(false)
   expect(await list.revoke(a.index)).toBe(true)
   expect(await list.revoke(a.index)).toBe(false)
-  const after = await read()
-  expect(after.getStatus(a.index)).toBe(true)
-  expect(after.getStatus(b.index)).toBe(false)
+  expect(await read(a.index)).toBe(true)
+  expect(await read(b.index)).toBe(false)
   await expect(list.revoke((a.index + 1) % 131072)).rejects.toThrow(/never allocated/)
 })

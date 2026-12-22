@@ -82,7 +82,7 @@ const checkCredential = createShapeCheck({ shape: readFileSync('vocab/CitizenCar
 ### Also exported
 
 `verifyPresentation`, `verifyHolder`, `verifyCredential`, `signCredential`, `deriveCredential`, `signPresentation`,
-`credentialTypeIds` (the type ids, from the context URL: `…/contexts/X/v1.jsonld` is `…/credentials/X/v1`).
+`readStatus`, `credentialTypeIds` (the type ids, from the context URL: `…/contexts/X/v1.jsonld` is `…/credentials/X/v1`).
 
 ### Docker
 
