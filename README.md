@@ -98,8 +98,12 @@ COPY --from=kit package.json package-lock.json tsconfig.json tsconfig.build.json
 COPY --from=kit src /utopia-didcomm-kit/src
 RUN cd /utopia-didcomm-kit && npm ci && npm prune --omit=dev --ignore-scripts
 WORKDIR /app
-# … npm ci and build the service; then copy /utopia-didcomm-kit to the final stage as well
+COPY package.json package-lock.json ./
+RUN npm ci --ignore-scripts
+# … build the service; then copy /utopia-didcomm-kit to the final stage as well
 ```
+
+`--ignore-scripts` matters: without it npm runs the kit's own build again, whose tools are gone by then.
 
 ## utopia-wallet
 
