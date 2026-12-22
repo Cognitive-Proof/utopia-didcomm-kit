@@ -33,7 +33,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "prepare": "npm run build",
+    "prepare": "if [ -d node_modules/@types/n3 ]; then npm run build; fi",
     "test": "vitest run"
   },
   "overrides": {
