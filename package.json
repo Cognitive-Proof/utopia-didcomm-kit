@@ -1,6 +1,7 @@
 {
   "name": "@utopia/didcomm-kit",
   "version": "0.1.0",
+  "license": "Apache-2.0",
   "private": true,
   "description": "What Utopia World's services share: selective-disclosure credentials (ecdsa-sd-2023) issued and presented over DIDComm v2 with Credo, state in MongoDB, status lists, and a headless wallet",
   "type": "module",
