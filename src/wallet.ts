@@ -33,12 +33,14 @@ import {
   type Credential,
   credentialTypeIds,
   deriveCredential,
+  deriveWhole,
   issuerOf,
   MANDATORY_POINTERS,
   type Presentation,
   type QueryItem,
   reportText,
   type Signer,
+  type Statement,
   signPresentation,
   verifyBaseCredential,
 } from './credentials.js'
@@ -61,9 +63,12 @@ export type Disclosure = {
 }
 export type RequestView = { connectionId: string; goal?: string; domain: string; disclosures: Disclosure[] }
 export type OfferView = { connectionId: string; goal?: string; credential: Json }
+/** A request to agree to terms. All of them are in `credential`: show every one, and ask. */
+export type AcceptView = { connectionId: string; goal?: string; domain: string; reason: string; credentialId: string; credential: Json }
 export type Outcome =
   | { type: 'received'; credential: StoredCredential; connectionId: string }
   | { type: 'presented'; request: RequestView; connectionId: string }
+  | { type: 'accepted'; request: AcceptView; connectionId: string }
   | { type: 'declined'; what: 'offer' | 'request'; reason: string; connectionId: string }
   | { type: 'failed'; error: string; connectionId: string }
 
@@ -86,6 +91,8 @@ export type WalletOptions = {
   onOffer?: (offer: OfferView) => boolean | Promise<boolean>
   /** Answer this request? Default no. */
   onRequest?: (request: RequestView) => boolean | Promise<boolean>
+  /** Agree to these terms? Default no, and never asked through onRequest: showing a credential isn't agreeing to it. */
+  onAccept?: (request: AcceptView) => boolean | Promise<boolean>
   onOutcome?: (outcome: Outcome) => void
   logLevel?: LogLevel
 }
@@ -103,6 +110,8 @@ export type Wallet = {
   remove(id: string): Promise<void>
   /** What answering a query would disclose. */
   preview(query: QueryItem[]): Promise<Disclosure[]>
+  /** Take back an agreement: a signed statement about the credential with this `id`, for whoever must know of it. */
+  withdraw(id: string, on: { challenge: string; domain: string }): Promise<Presentation>
   shutdown(): Promise<void>
 }
 
@@ -159,14 +168,14 @@ async function open(options: WalletOptions, db: FileDb): Promise<Wallet> {
       .map((r) => ({ id: r.id, types: r.content.types as string[], receivedAt: r.content.receivedAt as string, credential: r.content.credential as Credential }))
       .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))
   }
-  /** The newest credential of a type that is still valid. */
-  const pick = (all: StoredCredential[], type: string) =>
-    all.find((c) => c.types.includes(type) && !(Date.parse(String(c.credential.validUntil)) < Date.now()))
+  /** The newest credential of a type that is still valid, or the very one that is asked for. */
+  const pick = (all: StoredCredential[], { type, id }: Pick<QueryItem, 'type' | 'id'>) =>
+    all.find((c) => c.types.includes(type) && (!id || c.credential.id === id) && !(Date.parse(String(c.credential.validUntil)) < Date.now()))
 
   const preview = async (query: QueryItem[]): Promise<Disclosure[]> => {
     const all = await credentials()
-    return query.map(({ type, reason, reveal }) => {
-      const found = pick(all, type)
+    return query.map(({ type, id, reason, reveal }) => {
+      const found = pick(all, { type, id })
       const values = reveal.map((pointer) => [pointer, atPointer(found?.credential, pointer)] as const)
       return {
         type,
@@ -195,13 +204,19 @@ async function open(options: WalletOptions, db: FileDb): Promise<Wallet> {
       return record.id
     },
   }
+  // What the holder was shown for a request, by its challenge: that is what is sent, not something that came in since
+  const shown = new Map<string, string[]>()
   const presenterSide: PresenterSide = {
     async present({ query, challenge, domain }: PresentationRequestData): Promise<Presentation> {
+      const ids = shown.get(challenge)
+      shown.delete(challenge)
+      if (!ids) throw new Error('this request was not shown to the holder')
       const all = await credentials()
       const derived = []
-      for (const { type, reveal } of query) {
-        const found = pick(all, type)
+      for (const [i, { type, reveal, accept }] of query.entries()) {
+        const found = all.find((c) => c.id === ids[i])
         if (!found) throw new Error(`no ${type} in this wallet`)
+        if (accept) return signPresentation({ credentials: [await deriveWhole(found.credential, loader)], statement: 'accept', signer, challenge, domain, documentLoader: loader })
         // Only what was asked for and is there. The mandatory fields come with every derived proof.
         const pointers = reveal.filter((p) => !MANDATORY_POINTERS.includes(p) && atPointer(found.credential, p) !== undefined)
         derived.push(await deriveCredential(found.credential, pointers, loader))
@@ -273,7 +288,7 @@ async function open(options: WalletOptions, db: FileDb): Promise<Wallet> {
   const failed = (connectionId: string) => (error: unknown) => happened({ type: 'failed', error: (error as Error).message, connectionId })
   // Out-of-band 2.0 has no label: an invitation says what it's for
   const goalOf = async (connectionId: string) => (await credo.didcomm.connections.findById(connectionId))?.theirLabel ?? undefined
-  const requests = new Map<string, RequestView>()
+  const requests = new Map<string, Outcome>()
 
   credo.events.on<DidCommCredentialStateChangedEvent>(DidCommCredentialEventTypes.DidCommCredentialStateChanged, ({ payload }) => {
     const { id, state, connectionId = '', errorMessage } = payload.credentialExchangeRecord
@@ -301,22 +316,34 @@ async function open(options: WalletOptions, db: FileDb): Promise<Wallet> {
     const act = async () => {
       if (state === DidCommProofState.RequestReceived) {
         const { request } = (await credo.didcomm.proofs.getFormatData(id)) as { request?: { utopiaSdVp?: PresentationRequestData } }
-        const { query, domain } = request!.utopiaSdVp!
+        const { query, domain, challenge } = request!.utopiaSdVp!
         const goal = await goalOf(connectionId)
+        const decline = async (reason: string) => {
+          await credo.didcomm.proofs.declineRequest({ proofExchangeRecordId: id, sendProblemReport: true, problemReportDescription: reason })
+          happened({ type: 'declined', what: 'request', reason, connectionId })
+        }
+        const answer = async (credentialIds: string[], outcome: Outcome) => {
+          shown.set(challenge, credentialIds)
+          requests.set(id, outcome)
+          await credo.didcomm.proofs.acceptRequest({ proofExchangeRecordId: id })
+        }
+        if (query[0]!.accept) {
+          const found = pick(await credentials(), query[0]!)
+          if (!found) return decline(`no usable ${query[0]!.type} in this wallet`)
+          const { proof: _proof, ...credential } = found.credential
+          const view: AcceptView = { connectionId, ...(goal ? { goal } : {}), domain, reason: query[0]!.reason, credentialId: found.id, credential }
+          if (!(await (options.onAccept ?? (() => false))(view))) return decline('Request declined')
+          return answer([found.id], { type: 'accepted', request: view, connectionId })
+        }
         const view: RequestView = { connectionId, ...(goal ? { goal } : {}), domain, disclosures: await preview(query) }
         const lacking = view.disclosures.find((d) => !d.credentialId)
         const agreed = await (options.onRequest ?? (() => false))(view)
-        if (agreed && !lacking) {
-          requests.set(id, view)
-          await credo.didcomm.proofs.acceptRequest({ proofExchangeRecordId: id })
-          return
-        }
-        const reason = agreed && lacking ? `no usable ${lacking.type} in this wallet` : 'Request declined'
-        await credo.didcomm.proofs.declineRequest({ proofExchangeRecordId: id, sendProblemReport: true, problemReportDescription: reason })
-        happened({ type: 'declined', what: 'request', reason, connectionId })
+        if (agreed && !lacking) return answer(view.disclosures.map((d) => d.credentialId!), { type: 'presented', request: view, connectionId })
+        await decline(agreed && lacking ? `no usable ${lacking.type} in this wallet` : 'Request declined')
       } else if (state === DidCommProofState.Done) {
-        const view = requests.get(id)
-        if (view) happened({ type: 'presented', request: view, connectionId })
+        const outcome = requests.get(id)
+        requests.delete(id)
+        if (outcome) happened(outcome)
       } else if (state === DidCommProofState.Abandoned) throw new Error(errorMessage ? reportText(errorMessage) : 'the verifier refused the presentation')
     }
     act().catch(failed(connectionId))
@@ -382,6 +409,12 @@ async function open(options: WalletOptions, db: FileDb): Promise<Wallet> {
         }, timeoutMs)
         if (!look()) waiting.wake.add(look)
       })
+    },
+    async withdraw(id, { challenge, domain }) {
+      const found = (await credentials()).find((c) => c.credential.id === id)
+      if (!found) throw new Error(`no ${id} in this wallet`)
+      const statement: Statement = 'withdraw'
+      return signPresentation({ credentials: [await deriveWhole(found.credential, loader)], statement, signer, challenge, domain, documentLoader: loader })
     },
     async shutdown() {
       await credo.shutdown()
