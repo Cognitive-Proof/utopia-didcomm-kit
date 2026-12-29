@@ -21,7 +21,7 @@ Set the new `version` in both `packages/*/package.json`, and the wallet's depend
 `npm install`; commit. Then tag it, and [the workflow](.github/workflows/release.yml) tests, publishes and installs it:
 
 ```bash
-git tag v0.2.0 && git push origin v0.2.0
+git tag v0.3.0 && git push origin v0.3.0
 ```
 
 A published version can't be replaced. A version with a hyphen (`0.3.0-rc.1`) is published as `next`, not `latest`.
