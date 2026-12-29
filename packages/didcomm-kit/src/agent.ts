@@ -398,7 +398,12 @@ export async function createAgent(options: AgentOptions): Promise<KitAgent> {
         const credentials = credentialsOf(presentation)
         const { query } = exchange.payload as { query: QueryItem[] }
         const types = credentials.flatMap(credentialTypeIds)
-        for (const { type } of query) if (!types.includes(type)) throw new Error(`the presentation has no ${type}`)
+        for (const { type, id } of query) {
+          if (!types.includes(type)) throw new Error(`the presentation has no ${type}`)
+          if (id && !credentials.some((c) => c.id === id && credentialTypeIds(c).includes(type))) throw new Error(`the presentation has no ${id}`)
+        }
+        // Showing something isn't agreeing to it, nor the other way round
+        if (checked.statement !== (query[0]!.accept ? 'accept' : undefined)) throw new Error(query[0]!.accept ? 'the presentation accepts nothing' : 'the presentation states more than was asked for')
         if (credentials.length > query.length) throw new Error('the presentation has more than was asked for')
         await exchanges.updateOne({ _id: exchange._id }, { $set: { holder: checked.holder } })
       } catch (error) {

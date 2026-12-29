@@ -302,6 +302,12 @@ export function checkQuery(query: unknown): asserts query is QueryItem[] {
   for (const item of query as Partial<QueryItem>[]) {
     text(item?.type, 'credential type')
     text(item?.reason, 'reason')
+    if (item.accept !== undefined || item.id !== undefined) {
+      text(item.id, 'credential id')
+      if (item.accept !== undefined && (item.accept !== true || query.length > 1 || !Array.isArray(item.reveal) || item.reveal.length)) {
+        throw new Error('to agree to terms is a request of its own, for the whole credential')
+      }
+    }
     if (!Array.isArray(item.reveal)) throw new Error('reveal must be a list of JSON pointers')
     for (const pointer of item.reveal) {
       if (typeof pointer !== 'string' || !/^\/credentialSubject(\/[^/]+)+$/.test(pointer)) throw new Error(`can't ask for ${JSON.stringify(pointer)}: only for claims in /credentialSubject/`)

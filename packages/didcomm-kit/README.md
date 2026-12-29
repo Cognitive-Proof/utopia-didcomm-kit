@@ -68,6 +68,13 @@ await agent.forgetOlderThan(new Date(Date.now() - 24 * 3600_000))
   request is open and under 10 minutes old; that every credential is bound to the holder and every type asked for is
   there. **It does not check the credentials.** Post `presentation`, `challenge` and `domain` to the verifier
   (`POST /verify-presentation`) and treat anything but `verified: true` as a refusal.
+- **Agreeing to terms.** Showing a credential agrees to nothing. To have terms countersigned, issue them as a credential
+  with an `id`, then ask with `query: [{ type, id, accept: true, reveal: [], reason }]`. The wallet answers with an
+  `AcceptancePresentation` of the whole credential, if its holder agrees. `verifyHolder` and `verifyPresentation` return
+  `statement: 'accept'` for it: check for that. A `WithdrawalPresentation` takes the agreement back in the same way
+  (`statement: 'withdraw'`). A service gets that however it likes: the kit doesn't send it. Their context,
+  `https://utopia-world.dev/contexts/HolderStatement/v1.jsonld`, is pinned here and not published yet.
+- **Which credential.** `id` in a query asks for one credential, not the newest of its type.
 - **What it keeps.** `didcomm_exchanges` (no claims once an exchange ends), Credo's `didcomm_records` and
   `didcomm_keys` (encrypted), `status_indexes`. Presentations are deleted once `onResult` returns, and issued credentials
   once the wallet acknowledges them. The rest (state, connection, invitation, DIDs and keys) stays until you forget it.
@@ -100,7 +107,7 @@ const checkCredential = createShapeCheck({ shape: readFileSync('vocab/CitizenCar
 ### Also exported
 
 `verifyPresentation`, `verifyHolder`, `verifyCredential`, `signCredential`, `deriveCredential`, `signPresentation`,
-`createDocumentLoader`, `credentialsOf`, `readStatus`, `FORMATS`, `credentialTypeIds` (the type ids, from the context URL: `…/contexts/X/v1.jsonld` is `…/credentials/X/v1`).
+`statementOf`, `STATEMENTS` (their context's address), `createDocumentLoader`, `credentialsOf`, `readStatus`, `FORMATS`, `credentialTypeIds` (the type ids, from the context URL: `…/contexts/X/v1.jsonld` is `…/credentials/X/v1`).
 
 `@cognitive-proof/didcomm-kit/internal` is for the test wallet of the same version. It can change in any release.
 
