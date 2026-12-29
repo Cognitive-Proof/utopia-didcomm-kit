@@ -11,7 +11,7 @@ import { cryptosuite as eddsaRdfc2022 } from '@digitalbazaar/eddsa-rdfc-2022-cry
 import { DataIntegrityProof } from '@digitalbazaar/data-integrity'
 import jsigs from 'jsonld-signatures'
 
-import { type DocumentLoader, type Json, VC_V2 } from './documents.js'
+import { type DocumentLoader, type Json, STATEMENTS, VC_V2 } from './documents.js'
 
 const { AssertionProofPurpose, AuthenticationProofPurpose } = jsigs.purposes
 
@@ -28,7 +28,17 @@ export type QueryItem = {
   reveal: string[]
   /** Why, in words the wallet shows its holder. */
   reason: string
+  /**
+   * Ask the holder to agree to the terms in a credential, not to show it: the answer is an AcceptancePresentation of the
+   * whole credential. Alone in its request, with `id` and an empty `reveal`.
+   */
+  accept?: true
+  /** The credential's own `id`: that one and no other. */
+  id?: string
 }
+/** What a holder states about the credential in a presentation. Without one, a presentation only shows it. */
+export type Statement = 'accept' | 'withdraw'
+const STATEMENT_TYPES: Record<Statement, string> = { accept: 'AcceptancePresentation', withdraw: 'WithdrawalPresentation' }
 
 const list = <T>(value: T | T[] | undefined): T[] => (value === undefined ? [] : Array.isArray(value) ? value : [value])
 const proofOf = (document: Json) => {
@@ -103,21 +113,48 @@ export async function verifyBaseCredential(credential: Json, documentLoader: Doc
   }
 }
 
+/** The credential with everything in it shown, as the holder presents it with a statement about it. */
+export const deriveWhole = (credential: Json, documentLoader: DocumentLoader) =>
+  deriveCredential(
+    credential,
+    Object.keys(credential)
+      .filter((key) => !['@context', 'id', 'type', 'proof'].includes(key) && !MANDATORY_POINTERS.includes(`/${key}`))
+      .map((key) => `/${key.replace(/~/g, '~0').replace(/\//g, '~1')}`),
+    documentLoader,
+  )
+
+/**
+ * What a presentation states, undefined if it only shows credentials. Throws if that is unclear. Only as good as the
+ * holder's proof: see verifyHolder.
+ */
+export function statementOf(presentation: Json): Statement | undefined {
+  const context = JSON.stringify(presentation['@context'])
+  const type = JSON.stringify(presentation.type)
+  if (!context?.includes(STATEMENTS) && !Object.values(STATEMENT_TYPES).some((t) => type?.includes(t))) return undefined
+  const found = (Object.keys(STATEMENT_TYPES) as Statement[]).find((s) => type === JSON.stringify(['VerifiablePresentation', STATEMENT_TYPES[s]]))
+  if (!found || context !== JSON.stringify([VC_V2, STATEMENTS])) throw new Error('an unclear statement')
+  if (credentialsOf(presentation).length !== 1) throw new Error('a statement is about one credential')
+  return found
+}
+
 /** A VC 2.0 presentation of derived credentials (none: just proof of control of `signer`'s did:key). */
 export async function signPresentation(options: {
   credentials?: Credential[]
+  /** What the holder states about the one credential. */
+  statement?: Statement
   signer: Signer
   challenge: string
   domain: string
   documentLoader: DocumentLoader
 }): Promise<Presentation> {
-  const { credentials = [], signer, challenge, domain, documentLoader } = options
+  const { credentials = [], statement, signer, challenge, domain, documentLoader } = options
   const presentation = {
-    '@context': [VC_V2],
-    type: ['VerifiablePresentation'],
+    '@context': [VC_V2, ...(statement ? [STATEMENTS] : [])],
+    type: ['VerifiablePresentation', ...(statement ? [STATEMENT_TYPES[statement]] : [])],
     holder: signer.id.split('#')[0],
     ...(credentials.length ? { verifiableCredential: credentials } : {}),
   }
+  statementOf(presentation) // a statement about none, or several, isn't signed
   return jsigs.sign(presentation, {
     suite: new DataIntegrityProof({ signer, cryptosuite: eddsaRdfc2022 }),
     purpose: new AuthenticationProofPurpose({ challenge, domain }),
@@ -128,17 +165,18 @@ export async function signPresentation(options: {
 /**
  * Check the holder's side of a presentation: signed by `holder`'s did:key over this challenge and domain, and every
  * credential in it bound to that holder. This does NOT check the credentials: that is the verifier's
- * (POST /verify-presentation).
+ * (POST /verify-presentation). `statement` is there if the holder makes one: a presentation without it agrees to nothing.
  */
 export async function verifyHolder(
   presentation: Json,
   options: { challenge: string; domain: string; documentLoader: DocumentLoader },
-): Promise<{ verified: boolean; holder?: string; error?: string }> {
+): Promise<{ verified: boolean; holder?: string; statement?: Statement; error?: string }> {
   try {
     const { challenge, domain, documentLoader } = options
     const holder = presentation.holder
     if (typeof holder !== 'string' || !holder.startsWith('did:key:')) throw new Error('the holder is not a did:key')
     if (!list(presentation.type as string).includes('VerifiablePresentation')) throw new Error('not a VerifiablePresentation')
+    const statement = statementOf(presentation)
     const proof = proofOf(presentation)
     if (proof.cryptosuite !== 'eddsa-rdfc-2022' || proof.proofPurpose !== 'authentication') throw new Error('not an eddsa-rdfc-2022 authentication proof')
     if (String(proof.verificationMethod).split('#')[0] !== holder) throw new Error('the proof is not by the holder')
@@ -153,7 +191,7 @@ export async function verifyHolder(
     for (const credential of credentialsOf(presentation)) {
       if (list<Json>(credential.credentialSubject).some((s) => s.id !== holder)) throw new Error('a credential is not bound to the holder')
     }
-    return { verified: true, holder }
+    return { verified: true, holder, ...(statement ? { statement } : {}) }
   } catch (error) {
     return { verified: false, error: errorText(error) }
   }

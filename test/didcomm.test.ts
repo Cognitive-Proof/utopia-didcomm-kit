@@ -106,6 +106,85 @@ test('declining, either way', async () => {
   })
 })
 
+const terms = (n: number) => ({ ...card(service.agent.did, { given_name: `Terms ${n}` }), id: `urn:uuid:${n}` })
+const agree = (n: number, extra: object = {}) => ask({ query: [{ type: TYPE_ID, id: `urn:uuid:${n}`, accept: true, reveal: [], reason: 'Do you agree?' }], ...extra })
+const resultFor = (id: string) => vi.waitFor(() => results.find((r) => r.id === id) ?? expect.fail('no result yet')) as Promise<any>
+
+test('terms: agreed to only when asked as such, whole, and the very ones asked for', async () => {
+  const seen: any[] = []
+  const signer = await wallet('signer', { onAccept: (view) => (seen.push(view), true), onRequest: () => expect.fail('asked to show, not to agree') })
+  for (const n of [1, 2]) await signer.next(await signer.connect((await service.agent.offerCredential({ kind: 'card', credential: terms(n) })).invitationUrl))
+  const request = await agree(1) // not the newest
+  expect((await signer.next(await signer.connect(request.invitationUrl))).type).toBe('accepted')
+  expect(seen).toMatchObject([{ domain: 'id.utopia-world.dev', reason: 'Do you agree?', credential: { id: 'urn:uuid:1', credentialSubject: { given_name: 'Terms 1', family_name: 'Starling' } } }])
+  const { presentation, challenge, domain } = await resultFor(request.id)
+  const loader = { documentLoader: service.agent.documentLoader }
+  expect(await verifyPresentation(presentation, { challenge, domain, ...loader })).toEqual({ verified: true, holder: signer.did, statement: 'accept' })
+  expect(presentation.verifiableCredential[0].credentialSubject).toEqual(seen[0].credential.credentialSubject)
+
+  const on = { challenge: 'urn:uuid:1', domain: 'id.utopia-world.dev' }
+  expect(await verifyPresentation(await signer.withdraw('urn:uuid:1', on), { ...on, ...loader })).toEqual({ verified: true, holder: signer.did, statement: 'withdraw' })
+  await expect(signer.withdraw('urn:uuid:3', on)).rejects.toThrow(/no urn:uuid:3/)
+  const missing = await agree(3)
+  expect(await signer.next(await signer.connect(missing.invitationUrl))).toMatchObject({ type: 'declined', reason: expect.stringMatching(/no usable/) })
+})
+
+test('a wallet that would show anything still agrees to nothing', async () => {
+  const eager = await wallet('eager')
+  await eager.next(await eager.connect((await service.agent.offerCredential({ kind: 'card', credential: terms(4) })).invitationUrl))
+  const request = await agree(4)
+  expect((await eager.next(await eager.connect(request.invitationUrl))).type).toBe('declined')
+  expect(await resultFor(request.id)).toMatchObject({ declined: true })
+})
+
+test('an answer of the other kind is refused: shown for agreed, or agreed for shown', async () => {
+  let id = ''
+  const change = (to: object) => service.db.collection<any>('didcomm_exchanges').updateOne({ _id: id }, to).then(() => true)
+  // The wallet gets one kind of request, and the service checks the answer against the other
+  const mixed = await wallet('mixed', {
+    onRequest: () => change({ $set: { 'payload.query.0.accept': true } }),
+    onAccept: () => change({ $unset: { 'payload.query.0.accept': '' } }),
+  })
+  await mixed.next(await mixed.connect((await service.agent.offerCredential({ kind: 'card', credential: terms(5) })).invitationUrl))
+  for (const [request, error] of [[await ask(), /accepts nothing/], [await agree(5), /more than was asked/]] as const) {
+    id = request.id
+    expect((await mixed.next(await mixed.connect(request.invitationUrl))).type).toBe('failed')
+    expect(await resultFor(id)).toMatchObject({ declined: true, error: expect.stringMatching(error) })
+  }
+  // Nor is agreeing to other terms
+  const other = await wallet('other-terms', { onAccept: () => change({ $set: { 'payload.query.0.id': 'urn:uuid:7' } }) })
+  await other.next(await other.connect((await service.agent.offerCredential({ kind: 'card', credential: terms(6) })).invitationUrl))
+  const request = await agree(6)
+  id = request.id
+  await other.next(await other.connect(request.invitationUrl))
+  expect(await resultFor(id)).toMatchObject({ declined: true, error: expect.stringMatching(/has no urn:uuid:7/) })
+})
+
+test('a request to agree is for one whole credential', async () => {
+  for (const asked of [
+    [{ type: TYPE_ID, accept: true, reveal: [], reason: 'x' }],
+    [{ type: TYPE_ID, id: 'urn:uuid:1', accept: true, reveal: ['/credentialSubject/citizen_number'], reason: 'x' }],
+    [{ type: TYPE_ID, id: 'urn:uuid:1', accept: 'yes', reveal: [], reason: 'x' }],
+    [{ type: TYPE_ID, id: 'urn:uuid:1', accept: true, reveal: [], reason: 'x' }, ...query()],
+  ]) await expect(ask({ query: asked })).rejects.toThrow()
+})
+
+test('what is sent is what was shown, whatever came in meanwhile', async () => {
+  let busy: Wallet
+  const second = { ...card(service.agent.did, { citizen_number: 'UT-NEWER' }) }
+  busy = await wallet('busy', {
+    onRequest: async () => {
+      const [first] = await busy.credentials()
+      await busy.credo.genericRecords.save({ content: { credential: { ...first!.credential, credentialSubject: { ...first!.credential.credentialSubject, ...second.credentialSubject } } as never, types: first!.types, receivedAt: '2999-01-01' }, tags: { kind: 'credential' } })
+      return true
+    },
+  })
+  await busy.next(await busy.connect((await service.agent.offerCredential({ kind: 'card', credential: card(service.agent.did) })).invitationUrl))
+  const request = await ask()
+  expect((await busy.next(await busy.connect(request.invitationUrl))).type).toBe('presented')
+  expect((await resultFor(request.id)).presentation.verifiableCredential[0].credentialSubject.citizen_number).toBe('UT-12345678')
+})
+
 test('a wallet with no such credential says so', async () => {
   const empty = await wallet('empty')
   const request = await ask()
