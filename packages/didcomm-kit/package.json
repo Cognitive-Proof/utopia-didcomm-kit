@@ -1,6 +1,6 @@
 {
   "name": "@cognitive-proof/didcomm-kit",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Issue and ask for selective-disclosure W3C credentials (ecdsa-sd-2023) over DIDComm v2 with Credo: exchange state in MongoDB, and status lists",
   "license": "Apache-2.0",
   "type": "module",

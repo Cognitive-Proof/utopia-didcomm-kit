@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 
-import { credentialTypeIds, deriveCredential, signCredential, signPresentation, signPublicCredential, verifyBaseCredential, verifyCredential, verifyPresentation } from '../src/credentials.js'
-import { createDocumentLoader } from '../src/documents.js'
+import { credentialTypeIds, deriveCredential, deriveWhole, signCredential, signPresentation, signPublicCredential, statementOf, verifyBaseCredential, verifyCredential, verifyPresentation } from '../src/credentials.js'
+import { createDocumentLoader, STATEMENTS, VC_V2 } from '../src/documents.js'
 import { loadIdentity } from '../src/identity.js'
 import { card, contexts, holderKey, issuerKeyPem, TYPE_ID } from './fixtures.js'
 
@@ -72,4 +72,30 @@ test('the DID document has the key as Multikey and JsonWebKey, and no private pa
   const methods = issuer.didDocument.verificationMethod as any[]
   expect(methods.map((m) => [m.id.split('#')[1], m.type])).toEqual([['key-1', 'Multikey'], ['key-1-x509', 'JsonWebKey']])
   expect(Object.keys(methods[1].publicKeyJwk).sort()).toEqual(['crv', 'kty', 'x', 'y'])
+})
+
+test('agreeing is a statement of its own, and part of what is signed', async () => {
+  const whole = await deriveWhole(signed, documentLoader)
+  expect(whole.credentialSubject).toEqual(signed.credentialSubject)
+  const state = (statement: 'accept' | 'withdraw' | undefined, credentials = [whole]) => signPresentation({ credentials, statement, signer: holder, ...asked, documentLoader })
+  const check = (p: any) => verifyPresentation(p, { ...asked, documentLoader })
+  for (const statement of ['accept', 'withdraw'] as const) expect(await check(await state(statement))).toEqual({ verified: true, holder: did, statement })
+  const shown = await state(undefined)
+  expect(await check(shown)).toEqual({ verified: true, holder: did })
+
+  // Neither can be made into the other afterwards
+  const accepted = await state('accept')
+  for (const changed of [
+    { ...shown, '@context': accepted['@context'], type: accepted.type },
+    { ...accepted, '@context': shown['@context'], type: shown.type },
+    { ...accepted, type: (await state('withdraw')).type },
+    { ...accepted, type: 'VerifiablePresentation' },
+    { ...shown, '@context': accepted['@context'] },
+    { ...accepted, type: [...(accepted.type as string[]), 'WithdrawalPresentation'] },
+    { ...accepted, '@context': [VC_V2, { AcceptancePresentation: 'https://evil.example/Nothing' }] },
+    { ...accepted, '@context': [VC_V2, STATEMENTS, { x: 'https://evil.example/x' }] },
+  ]) expect((await check(changed)).verified).toBe(false)
+  for (const credentials of [[], [whole, whole]]) await expect(state('accept', credentials)).rejects.toThrow(/one credential/)
+  expect(() => statementOf({ ...shown, '@context': accepted['@context'] })).toThrow(/unclear/)
+  expect(() => statementOf({ ...accepted, verifiableCredential: [] })).toThrow(/one credential/)
 })

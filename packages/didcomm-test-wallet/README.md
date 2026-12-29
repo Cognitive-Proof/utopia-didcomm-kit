@@ -28,4 +28,12 @@ does both on one connection (asks, then issues), use `present <invitation> --als
 | `WALLET_HOST`, `WALLET_PORT` | Without a mediator: how services reach the wallet (default `127.0.0.1`, a free port kept for later runs; `host.docker.internal` when the service is in Docker) |
 | `WALLET_HOSTS` | Published hosts served elsewhere: `citizens.utopia-world.dev=http://localhost:4101,…`, so contexts resolve before they are live |
 
+The command agrees to no terms: it declines a request with `accept`.
+
 For tests, the same wallet is a library: `import { createWallet } from '@cognitive-proof/didcomm-test-wallet'`.
+
+- **Agreeing to terms.** `createWallet({ onAccept })` is asked about a request with `accept`, never `onRequest`, and gets
+  the whole credential. The default is no. The outcome is `accepted`.
+- **Taking it back.** `wallet.withdraw(id, { challenge, domain })` returns a signed `WithdrawalPresentation` of the
+  credential with that `id`. Getting it to the service is up to you.
+- **What is sent** is the credential that the holder was shown, even if a newer one came in since.

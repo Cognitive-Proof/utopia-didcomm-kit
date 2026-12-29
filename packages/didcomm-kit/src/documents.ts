@@ -10,12 +10,24 @@ export type DocumentLoader = (url: string) => Promise<{ contextUrl: null; docume
 export type HostMap = Record<string, string>
 
 export const VC_V2 = 'https://www.w3.org/ns/credentials/v2'
+/** Presentations that say more than "I hold this": what their holder states about the one credential in them. */
+export const STATEMENTS = 'https://utopia-world.dev/contexts/HolderStatement/v1.jsonld'
+const STATEMENTS_CONTEXT = {
+  '@context': {
+    '@protected': true,
+    // The holder agrees to the terms in the credential
+    AcceptancePresentation: 'https://utopia-world.dev/vocab/AcceptancePresentation',
+    // The holder takes back that agreement
+    WithdrawalPresentation: 'https://utopia-world.dev/vocab/WithdrawalPresentation',
+  },
+}
 const MULTIKEY = 'https://w3id.org/security/multikey/v1'
 
 const PINNED = new Map<string, unknown>([
   ...[...credentialsContexts.values()].map((c: { id: string; context: unknown }) => [c.id, c.context] as [string, unknown]),
   ...(dataIntegrityContext.contexts as Map<string, unknown>),
   ...(multikeyContext.contexts as Map<string, unknown>),
+  [STATEMENTS, STATEMENTS_CONTEXT],
 ])
 
 const isLocal = (hostname: string) => hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname.endsWith('.localhost')

@@ -115,6 +115,10 @@ function report(outcome: Outcome): number {
     case 'presented':
       say('✓ Presented')
       return 0
+    // Not from here: this command has no onAccept, so it agrees to no terms
+    case 'accepted':
+      say('✓ Agreed')
+      return 0
     case 'declined':
       say(`✗ Declined the ${outcome.what}: ${outcome.reason}`)
       return command === 'present' && flags.decline ? 0 : 3

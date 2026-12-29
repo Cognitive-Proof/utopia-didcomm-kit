@@ -4,6 +4,7 @@ export {
   type Credential,
   credentialTypeIds,
   deriveCredential,
+  deriveWhole,
   issuerOf,
   MANDATORY_POINTERS,
   type Presentation,
@@ -11,6 +12,7 @@ export {
   reportText,
   type Signer,
   signPresentation,
+  type Statement,
   verifyBaseCredential,
 } from './credentials.js'
 export type { Db } from './db.js'
