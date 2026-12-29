@@ -1,4 +1,4 @@
-// For @cognitive-proof/didcomm-test-wallet of the same version only: this can change in any release.
+// For @cognitiveproof/didcomm-test-wallet of the same version only: this can change in any release.
 export {
   atPointer,
   type Credential,

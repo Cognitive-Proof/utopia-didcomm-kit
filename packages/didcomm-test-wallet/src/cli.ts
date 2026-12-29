@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 
-import type { HostMap } from '@cognitive-proof/didcomm-kit/internal'
+import type { HostMap } from '@cognitiveproof/didcomm-kit/internal'
 
 import { createWallet, type OfferView, type Outcome, type RequestView } from './index.js'
 

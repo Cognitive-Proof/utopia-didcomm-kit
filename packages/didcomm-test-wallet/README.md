@@ -1,12 +1,12 @@
-# @cognitive-proof/didcomm-test-wallet
+# @cognitiveproof/didcomm-test-wallet
 
 A headless holder for testing services built on
-[`@cognitive-proof/didcomm-kit`](https://github.com/Cognitive-Proof/utopia-didcomm-kit/tree/main/packages/didcomm-kit): it
+[`@cognitiveproof/didcomm-kit`](https://github.com/Cognitive-Proof/utopia-didcomm-kit/tree/release/packages/packages/didcomm-kit): it
 takes selective-disclosure credentials and answers presentation requests over DIDComm v2, as a command and as a library.
 **A test wallet, not a safe.**
 
 ```bash
-npm install --save-dev @cognitive-proof/didcomm-test-wallet     # .npmrc as in the kit's README
+npm install --save-dev @cognitiveproof/didcomm-test-wallet
 ```
 
 ```
@@ -30,7 +30,7 @@ does both on one connection (asks, then issues), use `present <invitation> --als
 
 The command agrees to no terms: it declines a request with `accept`.
 
-For tests, the same wallet is a library: `import { createWallet } from '@cognitive-proof/didcomm-test-wallet'`.
+For tests, the same wallet is a library: `import { createWallet } from '@cognitiveproof/didcomm-test-wallet'`.
 
 - **Agreeing to terms.** `createWallet({ onAccept })` is asked about a request with `accept`, never `onRequest`, and gets
   the whole credential. The default is no. The outcome is `accepted`.

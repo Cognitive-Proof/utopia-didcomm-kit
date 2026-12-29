@@ -57,7 +57,7 @@ import {
   type Statement,
   signPresentation,
   verifyBaseCredential,
-} from '@cognitive-proof/didcomm-kit/internal'
+} from '@cognitiveproof/didcomm-kit/internal'
 
 import { FileDb } from './file-db.js'
 import { useRouteProofs } from './mediator-route.js'
