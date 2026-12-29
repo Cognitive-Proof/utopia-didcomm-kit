@@ -1,4 +1,4 @@
-# @cognitive-proof/didcomm-kit
+# @cognitiveproof/didcomm-kit
 
 Issue and ask for selective-disclosure W3C credentials over **DIDComm v2** with [Credo](https://credo.js.org), from a
 service's own Express app: exchange state in MongoDB, so a service can restart or scale to zero in the middle, and
@@ -10,22 +10,12 @@ revocation status lists. The cryptography is Digital Bazaar's Data Integrity lib
 
 ## Use it in a service
 
-It is a private package on GitHub Packages. In the service's folder, `.npmrc`:
-
-```ini
-@cognitive-proof:registry=https://npm.pkg.github.com
-//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}
-```
-
-`NODE_AUTH_TOKEN` is a GitHub token (classic) with `read:packages`. Keep the token itself out of the file and the
-repository. Then:
-
 ```bash
-npm install @cognitive-proof/didcomm-kit      # npm adds the right version of Credo
+npm install @cognitiveproof/didcomm-kit      # npm adds the right version of Credo
 ```
 
 ```ts
-import { createAgent, createStatusList } from '@cognitive-proof/didcomm-kit'
+import { createAgent, createStatusList } from '@cognitiveproof/didcomm-kit'
 
 const agent = await createAgent({
   app,                    // Express. Mount the agent before any body parser
@@ -51,7 +41,7 @@ await agent.forget(id)
 await agent.forgetOlderThan(new Date(Date.now() - 24 * 3600_000))
 ```
 
-[`examples/office.ts`](https://github.com/Cognitive-Proof/utopia-didcomm-kit/blob/main/packages/didcomm-kit/examples/office.ts) is a complete small service.
+[`examples/office.ts`](https://github.com/Cognitive-Proof/utopia-didcomm-kit/blob/release/packages/packages/didcomm-kit/examples/office.ts) is a complete small service.
 
 | | |
 |---|---|
@@ -100,7 +90,7 @@ app.get('/status/1', async (_req, res) => res.json(await list.credential()))
 ### Shapes
 
 ```ts
-import { createShapeCheck } from '@cognitive-proof/didcomm-kit/shacl'
+import { createShapeCheck } from '@cognitiveproof/didcomm-kit/shacl'
 const checkCredential = createShapeCheck({ shape: readFileSync('vocab/CitizenCard-v1-full.ttl', 'utf8'), contexts })
 ```
 
@@ -109,28 +99,20 @@ const checkCredential = createShapeCheck({ shape: readFileSync('vocab/CitizenCar
 `verifyPresentation`, `verifyHolder`, `verifyCredential`, `signCredential`, `deriveCredential`, `signPresentation`,
 `statementOf`, `STATEMENTS` (their context's address), `createDocumentLoader`, `credentialsOf`, `readStatus`, `FORMATS`, `credentialTypeIds` (the type ids, from the context URL: `…/contexts/X/v1.jsonld` is `…/credentials/X/v1`).
 
-`@cognitive-proof/didcomm-kit/internal` is for the test wallet of the same version. It can change in any release.
-
-### Docker
-
-Give the build the token as a secret, never as a build argument or a copied file:
-
-```dockerfile
-COPY package.json package-lock.json .npmrc ./
-RUN --mount=type=secret,id=NODE_AUTH_TOKEN,env=NODE_AUTH_TOKEN npm ci
-```
-
-```bash
-docker build --secret id=NODE_AUTH_TOKEN,env=NODE_AUTH_TOKEN -t my-service .
-```
+`@cognitiveproof/didcomm-kit/internal` is for the test wallet of the same version. It can change in any release.
 
 ## Attachment formats
 
 Five, for Issue Credential 2.0 and Present Proof 2.0: see [FORMATS.md](FORMATS.md).
 
+## From 0.3.0 (`@cognitive-proof/didcomm-kit`)
+
+Only the name and the registry changed. Rename both packages to `@cognitiveproof/…` in `package.json` and in imports, and
+remove the `npm.pkg.github.com` lines from `.npmrc`: no token is needed.
+
 ## From 0.1 (`@utopia/didcomm-kit`)
 
-- **Name.** `@cognitive-proof/didcomm-kit`. The wallet is a package of its own, `@cognitive-proof/didcomm-test-wallet`,
+- **Name.** `@cognitiveproof/didcomm-kit`. The wallet is a package of its own, `@cognitiveproof/didcomm-test-wallet`,
   in place of `@utopia/didcomm-kit/wallet`; its command is `didcomm-test-wallet`.
 - **Format names.** Offers and requests go out as `cognitive-proof/…`, which wallets made for 0.1 don't know. Until
   they are updated, pass `formatNames: 'utopia'` to `createAgent`. Both names are always read.

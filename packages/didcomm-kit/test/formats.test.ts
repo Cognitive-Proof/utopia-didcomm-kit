@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DidCommMessageRepository } from '@credo-ts/didcomm'
-import { createWallet, type Wallet } from '@cognitive-proof/didcomm-test-wallet'
+import { createWallet, type Wallet } from '@cognitiveproof/didcomm-test-wallet'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 
 import { type FormatNames, FORMATS, LEGACY_FORMATS, type PresentationResult, verifyPresentation } from '../src/index.js'
