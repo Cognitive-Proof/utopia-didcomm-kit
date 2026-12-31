@@ -41,6 +41,11 @@ await agent.forget(id)
 await agent.forgetOlderThan(new Date(Date.now() - 24 * 3600_000))
 ```
 
+**A new key for the issuer.** `issuer.publishedKeys` is the `keys` of a JWKS with every key it has signed with, and the next
+one. Each has a `kid`, its fragment in the DID document, and an old one keeps its `x5c`, where verifiers find its
+certificate. The DID document lists them all, so credentials signed with an old key still verify. `privateKeyPem` must be
+one of them. Publish a new key before signing with it: resolvers keep DID documents for a while.
+
 [`examples/office.ts`](https://github.com/Cognitive-Proof/utopia-didcomm-kit/blob/release/packages/packages/didcomm-kit/examples/office.ts) is a complete small service.
 
 | | |

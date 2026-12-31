@@ -1,3 +1,5 @@
+import { createPublicKey } from 'node:crypto'
+
 import { expect, test } from 'vitest'
 
 import { credentialTypeIds, deriveCredential, deriveWhole, signCredential, signPresentation, signPublicCredential, statementOf, verifyBaseCredential, verifyCredential, verifyPresentation } from '../src/credentials.js'
@@ -72,6 +74,30 @@ test('the DID document has the key as Multikey and JsonWebKey, and no private pa
   const methods = issuer.didDocument.verificationMethod as any[]
   expect(methods.map((m) => [m.id.split('#')[1], m.type])).toEqual([['key-1', 'Multikey'], ['key-1-x509', 'JsonWebKey']])
   expect(Object.keys(methods[1].publicKeyJwk).sort()).toEqual(['crv', 'kty', 'x', 'y'])
+})
+
+test('after a new key, what the old one signed still verifies', async () => {
+  const jwkOf = (pem: string) => createPublicKey(pem).export({ format: 'jwk' }) as { kty: string; crv: string; x: string; y: string }
+  const [first, second, third] = [issuerKeyPem(), issuerKeyPem(), issuerKeyPem()]
+  const publishedKeys = [{ kid: 'key-1', ...jwkOf(first), x5c: ['old'] }, { kid: 'key-2', ...jwkOf(second) }, { kid: 'key-3', ...jwkOf(third) }]
+  const url = 'https://citizens.utopia-world.dev'
+  const before = await loadIdentity(url, { privateKeyPem: first })
+  const after = await loadIdentity(url, { privateKeyPem: second, publishedKeys })
+  const methods = after.didDocument.verificationMethod as any[]
+  expect(methods.map((m) => m.id.split('#')[1])).toEqual(['key-1', 'key-1-x509', 'key-2', 'key-2-x509', 'key-3', 'key-3-x509'])
+  expect(after.didDocument.assertionMethod).toEqual(methods.map((m) => m.id))
+  expect(methods[1].publicKeyJwk.x5c).toEqual(['old'])
+  expect(methods[0]).toEqual((before.didDocument.verificationMethod as any[])[0])
+
+  const loader = createDocumentLoader({ contexts, didDocuments: { [after.did]: after.didDocument }, resolveDidWeb: false })
+  for (const [identity, kid] of [[before, 'key-1'], [after, 'key-2']] as const) {
+    const base = await signCredential(unsigned, { signer: identity.signer!, documentLoader: loader })
+    expect(identity.signer!.id).toBe(`${after.did}#${kid}`)
+    expect(await verifyCredential(await deriveCredential(base, ['/credentialSubject/citizen_number'], loader), loader)).toEqual({ verified: true })
+  }
+
+  await expect(loadIdentity(url, { privateKeyPem: issuerKeyPem(), publishedKeys })).rejects.toThrow('not one of the published keys')
+  await expect(loadIdentity(url, { privateKeyPem: second, publishedKeys: [publishedKeys[1]!, { ...publishedKeys[0]!, kid: 'key-2' }] })).rejects.toThrow('a kid of its own')
 })
 
 test('agreeing is a statement of its own, and part of what is signed', async () => {
