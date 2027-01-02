@@ -90,7 +90,14 @@ const list = createStatusList({ db, issuer: agent.did, url: 'https://citizens.ut
 const { index, entry } = await list.allocate()   // entry is the credential's credentialStatus
 await list.revoke(index)                         // one-way
 app.get('/status/1', async (_req, res) => res.json(await list.credential()))
+app.get('/status/1/dates', async (_req, res) => res.json(await list.revocationDates()))
 ```
+
+A status list doesn't say since when a credential is revoked. `revocationDates()` does, for verifiers of files signed
+earlier: one entry for each revoked index, signed like the list and made from the same state of the database ("Revocation
+dates" in the CAWG ZCAP Delegation Profile). Publish it at the list's URL followed by `/dates`, for browsers too
+(`Access-Control-Allow-Origin: *`). Let no cache keep either one (`Cache-Control: no-cache`), or they can disagree for a
+while after a revocation. Its context, `REVOCATION_DATES`, is pinned here.
 
 ### Shapes
 
@@ -102,7 +109,7 @@ const checkCredential = createShapeCheck({ shape: readFileSync('vocab/CitizenCar
 ### Also exported
 
 `verifyPresentation`, `verifyHolder`, `verifyCredential`, `signCredential`, `deriveCredential`, `signPresentation`,
-`statementOf`, `STATEMENTS` (their context's address), `createDocumentLoader`, `credentialsOf`, `readStatus`, `FORMATS`, `credentialTypeIds` (the type ids, from the context URL: `…/contexts/X/v1.jsonld` is `…/credentials/X/v1`).
+`statementOf`, `STATEMENTS` (their context's address), `REVOCATION_DATES`, `createDocumentLoader`, `credentialsOf`, `readStatus`, `FORMATS`, `credentialTypeIds` (the type ids, from the context URL: `…/contexts/X/v1.jsonld` is `…/credentials/X/v1`).
 
 `@cognitiveproof/didcomm-kit/internal` is for the test wallet of the same version. It can change in any release.
 

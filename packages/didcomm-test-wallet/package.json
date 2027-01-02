@@ -1,6 +1,6 @@
 {
   "name": "@cognitiveproof/didcomm-test-wallet",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "A headless holder wallet for testing services built on @cognitiveproof/didcomm-kit: a library and a command",
   "license": "Apache-2.0",
   "type": "module",
@@ -34,7 +34,7 @@
     "prepack": "npm run build"
   },
   "dependencies": {
-    "@cognitiveproof/didcomm-kit": "0.4.0",
+    "@cognitiveproof/didcomm-kit": "0.5.0",
     "reflect-metadata": "0.2.2"
   },
   "peerDependencies": {
