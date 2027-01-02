@@ -21,28 +21,24 @@ const STATEMENTS_CONTEXT = {
     WithdrawalPresentation: 'https://utopia-world.dev/vocab/WithdrawalPresentation',
   },
 }
-/** When each credential of a status list was revoked. From the CAWG ZCAP Delegation Profile, schemas/revocation-dates-v3.jsonld. */
-export const REVOCATION_DATES = 'https://cawg.io/delegation/revocation-dates/v3'
-const REVOCATION_DATES_CONTEXT = {
+/** When a credential was revoked. From the CAWG ZCAP Delegation Profile, schemas/revocation-date-v3.jsonld. */
+export const REVOCATION_DATE = 'https://cawg.io/delegation/revocation-date/v3'
+const REVOCATION_DATE_CONTEXT = {
   '@context': {
     '@protected': true,
-    RevocationDatesCredential: 'https://cawg.io/delegation/revocation-dates/v3#RevocationDatesCredential',
-    RevocationDates: 'https://cawg.io/delegation/revocation-dates/v3#RevocationDates',
-    revocations: {
-      '@id': 'https://cawg.io/delegation/revocation-dates/v3#revocations',
-      '@container': '@set',
-    },
+    RevocationDateCredential: 'https://cawg.io/delegation/revocation-date/v3#RevocationDateCredential',
+    RevocationDate: 'https://cawg.io/delegation/revocation-date/v3#RevocationDate',
     statusListIndex: 'https://www.w3.org/ns/credentials/status#statusListIndex',
     revokedAt: {
-      '@id': 'https://cawg.io/delegation/revocation-dates/v3#revokedAt',
+      '@id': 'https://cawg.io/delegation/revocation-date/v3#revokedAt',
       '@type': 'http://www.w3.org/2001/XMLSchema#dateTime',
     },
     keyCompromised: {
-      '@id': 'https://cawg.io/delegation/revocation-dates/v3#keyCompromised',
+      '@id': 'https://cawg.io/delegation/revocation-date/v3#keyCompromised',
       '@type': 'http://www.w3.org/2001/XMLSchema#boolean',
     },
     compromisedSince: {
-      '@id': 'https://cawg.io/delegation/revocation-dates/v3#compromisedSince',
+      '@id': 'https://cawg.io/delegation/revocation-date/v3#compromisedSince',
       '@type': 'http://www.w3.org/2001/XMLSchema#dateTime',
     },
   },
@@ -54,7 +50,7 @@ const PINNED = new Map<string, unknown>([
   ...(dataIntegrityContext.contexts as Map<string, unknown>),
   ...(multikeyContext.contexts as Map<string, unknown>),
   [STATEMENTS, STATEMENTS_CONTEXT],
-  [REVOCATION_DATES, REVOCATION_DATES_CONTEXT],
+  [REVOCATION_DATE, REVOCATION_DATE_CONTEXT],
 ])
 
 const isLocal = (hostname: string) => hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname.endsWith('.localhost')

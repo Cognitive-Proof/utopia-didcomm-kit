@@ -305,59 +305,54 @@ test('the status list: random indexes, one-way revocation, a signed list', async
   await expect(list.revoke((a.index + 1) % 131072)).rejects.toThrow(/never allocated/)
 })
 
-test('the dates of revocation: an entry for each revoked index, signed, and the same as the list', async () => {
-  const url = 'https://citizens.utopia-world.dev/status/dates-test'
+test('the date of a revocation: signed once, when it is revoked', async () => {
+  const url = 'https://citizens.utopia-world.dev/status/date-test'
   let signings = 0
-  const sign = (credential: Json) => (signings++, service.agent.sign(credential))
+  let broken = false
+  const sign = async (credential: Json) => {
+    if (broken) throw new Error('no key')
+    signings++
+    return service.agent.sign(credential)
+  }
   const open = () => createStatusList({ db: service.db, issuer: service.agent.did, url, sign })
   const list = open()
   const ajv = new Ajv2020({ allowUnionTypes: true })
   ajv.addSchema(JSON.parse(readFileSync(new URL('./card-evidence.schema.json', import.meta.url), 'utf8')), 'cards')
-  const fits = ajv.getSchema('cards#/$defs/revocationDates')!
-  const indexes = [await list.allocate(), await list.allocate(), await list.allocate()].map((a) => a.index)
-  const look = async (from = list) => {
-    const [bits, dates] = await Promise.all([from.credential(), from.revocationDates()])
-    expect(fits(dates), JSON.stringify(fits.errors)).toBe(true)
-    expect(await verifyCredential(dates, service.agent.documentLoader)).toEqual({ verified: true })
-    expect(dates).toMatchObject({ id: `${url}/dates`, credentialSubject: { id: url }, proof: { cryptosuite: 'ecdsa-rdfc-2019' } })
-    expect([dates.issuer, dates.validFrom, dates.validUntil]).toEqual([bits.issuer, bits.validFrom, bits.validUntil])
-    expect(Date.parse(dates.validUntil as string) - Date.parse(dates.validFrom as string)).toBe(24 * 60 * 60_000)
-    const { revocations } = dates.credentialSubject as { revocations: { statusListIndex: string; revokedAt: string }[] }
-    for (const index of indexes) expect(revocations.filter((r) => r.statusListIndex === String(index))).toHaveLength((await readStatus(bits, index)) ? 1 : 0)
-    return { dates, revocations }
-  }
-  expect((await look()).revocations).toEqual([])
+  const fits = ajv.getSchema('cards#/$defs/revocationDate')!
+  const [a, b] = [(await list.allocate()).index, (await list.allocate()).index]
+  expect(await list.revocationDate(a)).toBeUndefined()
+
+  // Without a date it isn't revoked either
+  broken = true
+  await expect(list.revoke(a)).rejects.toThrow('no key')
+  expect(await list.isRevoked(a)).toBe(false)
+  broken = false
 
   const before = Date.now()
-  await list.revoke(indexes[1]!)
+  expect((await Promise.all([list.revoke(a), open().revoke(a)])).filter(Boolean)).toHaveLength(1)
   const after = Date.now()
-  const { dates, revocations } = await look()
-  // Nothing but these two
-  expect(revocations).toEqual([{ statusListIndex: String(indexes[1]), revokedAt: expect.any(String) }])
-  const at = Date.parse(revocations[0]!.revokedAt)
-  expect(at).toBeGreaterThanOrEqual(before)
-  expect(at).toBeLessThan(after + 1000)
+  const date = (await list.revocationDate(a))!
+  expect(fits(date), JSON.stringify(fits.errors)).toBe(true)
+  expect(await verifyCredential(date, service.agent.documentLoader)).toEqual({ verified: true })
+  expect(date).toMatchObject({ id: `${url}/dates/${a}`, issuer: service.agent.did, proof: { cryptosuite: 'ecdsa-rdfc-2019' } })
+  // Nothing but this
+  expect(date.credentialSubject).toEqual({ id: url, type: 'RevocationDate', statusListIndex: String(a), revokedAt: expect.any(String) })
+  const at = Date.parse((date.credentialSubject as { revokedAt: string }).revokedAt)
+  expect(at).toBeGreaterThanOrEqual(after)
+  expect(at).toBeLessThan(before + 3000)
+  expect(Date.parse(date.validFrom as string)).toBeLessThanOrEqual(after)
 
-  // A changed date doesn't verify
-  const changed = structuredClone(dates) as any
-  changed.credentialSubject.revocations[0].revokedAt = '2026-01-01T00:00:00Z'
-  expect((await verifyCredential(changed, service.agent.documentLoader)).verified).toBe(false)
-
-  // Signed again only on a change, and the first date stays. Revoked by another instance, it shows here too
-  const count = signings
-  expect((await look()).dates).toEqual(dates)
-  expect(signings).toBe(count)
-  await list.revoke(indexes[1]!)
-  await open().revoke(indexes[0]!)
-  const both = (await look()).revocations
-  expect(both).toHaveLength(2)
-  expect(both).toContainEqual(revocations[0])
-
-  // And again when it gets old, as the list is
-  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 61 * 60_000 })
-  try {
-    expect(Date.parse((await look()).dates.validFrom as string)).toBeGreaterThan(Date.parse(dates.validFrom as string) + 60 * 60_000)
-  } finally {
-    vi.useRealTimers()
+  for (const change of [{ revokedAt: '2026-01-01T00:00:00Z' }, { statusListIndex: String(b) }]) {
+    const changed = { ...date, credentialSubject: { ...(date.credentialSubject as Json), ...change } }
+    expect((await verifyCredential(changed, service.agent.documentLoader)).verified).toBe(false)
   }
+
+  // The list agrees, and the date stays as it was signed
+  const bits = await list.credential()
+  expect([await readStatus(bits, a), await readStatus(bits, b)]).toEqual([true, false])
+  const count = signings
+  expect(await list.revoke(a)).toBe(false)
+  expect(await open().revocationDate(String(a))).toEqual(date)
+  expect(signings).toBe(count)
+  for (const other of [b, `0${a}`, 'x', -1]) expect(await list.revocationDate(other)).toBeUndefined()
 })
