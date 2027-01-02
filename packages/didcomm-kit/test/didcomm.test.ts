@@ -1,10 +1,11 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
+import { Ajv2020 } from 'ajv/dist/2020.js'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
-import { createStatusList, type PresentationResult, readStatus, type StateEvent, verifyCredential, verifyPresentation } from '../src/index.js'
+import { createStatusList, type Json, type PresentationResult, readStatus, type StateEvent, verifyCredential, verifyPresentation } from '../src/index.js'
 import { createWallet, type Wallet, type WalletOptions } from '@cognitiveproof/didcomm-test-wallet'
 import { card, contexts, issuerKeyPem, TYPE_ID } from './fixtures.js'
 import { dump, startService } from './service.js'
@@ -302,4 +303,61 @@ test('the status list: random indexes, one-way revocation, a signed list', async
   expect(await read(a.index)).toBe(true)
   expect(await read(b.index)).toBe(false)
   await expect(list.revoke((a.index + 1) % 131072)).rejects.toThrow(/never allocated/)
+})
+
+test('the dates of revocation: an entry for each revoked index, signed, and the same as the list', async () => {
+  const url = 'https://citizens.utopia-world.dev/status/dates-test'
+  let signings = 0
+  const sign = (credential: Json) => (signings++, service.agent.sign(credential))
+  const open = () => createStatusList({ db: service.db, issuer: service.agent.did, url, sign })
+  const list = open()
+  const ajv = new Ajv2020({ allowUnionTypes: true })
+  ajv.addSchema(JSON.parse(readFileSync(new URL('./card-evidence.schema.json', import.meta.url), 'utf8')), 'cards')
+  const fits = ajv.getSchema('cards#/$defs/revocationDates')!
+  const indexes = [await list.allocate(), await list.allocate(), await list.allocate()].map((a) => a.index)
+  const look = async (from = list) => {
+    const [bits, dates] = await Promise.all([from.credential(), from.revocationDates()])
+    expect(fits(dates), JSON.stringify(fits.errors)).toBe(true)
+    expect(await verifyCredential(dates, service.agent.documentLoader)).toEqual({ verified: true })
+    expect(dates).toMatchObject({ id: `${url}/dates`, credentialSubject: { id: url }, proof: { cryptosuite: 'ecdsa-rdfc-2019' } })
+    expect([dates.issuer, dates.validFrom, dates.validUntil]).toEqual([bits.issuer, bits.validFrom, bits.validUntil])
+    expect(Date.parse(dates.validUntil as string) - Date.parse(dates.validFrom as string)).toBe(24 * 60 * 60_000)
+    const { revocations } = dates.credentialSubject as { revocations: { statusListIndex: string; revokedAt: string }[] }
+    for (const index of indexes) expect(revocations.filter((r) => r.statusListIndex === String(index))).toHaveLength((await readStatus(bits, index)) ? 1 : 0)
+    return { dates, revocations }
+  }
+  expect((await look()).revocations).toEqual([])
+
+  const before = Date.now()
+  await list.revoke(indexes[1]!)
+  const after = Date.now()
+  const { dates, revocations } = await look()
+  // Nothing but these two
+  expect(revocations).toEqual([{ statusListIndex: String(indexes[1]), revokedAt: expect.any(String) }])
+  const at = Date.parse(revocations[0]!.revokedAt)
+  expect(at).toBeGreaterThanOrEqual(before)
+  expect(at).toBeLessThan(after + 1000)
+
+  // A changed date doesn't verify
+  const changed = structuredClone(dates) as any
+  changed.credentialSubject.revocations[0].revokedAt = '2026-01-01T00:00:00Z'
+  expect((await verifyCredential(changed, service.agent.documentLoader)).verified).toBe(false)
+
+  // Signed again only on a change, and the first date stays. Revoked by another instance, it shows here too
+  const count = signings
+  expect((await look()).dates).toEqual(dates)
+  expect(signings).toBe(count)
+  await list.revoke(indexes[1]!)
+  await open().revoke(indexes[0]!)
+  const both = (await look()).revocations
+  expect(both).toHaveLength(2)
+  expect(both).toContainEqual(revocations[0])
+
+  // And again when it gets old, as the list is
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 61 * 60_000 })
+  try {
+    expect(Date.parse((await look()).dates.validFrom as string)).toBeGreaterThan(Date.parse(dates.validFrom as string) + 60 * 60_000)
+  } finally {
+    vi.useRealTimers()
+  }
 })

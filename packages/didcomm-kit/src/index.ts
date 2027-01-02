@@ -28,7 +28,7 @@ export {
   verifyPresentation,
 } from './credentials.js'
 export type { Db } from './db.js'
-export { createDocumentLoader, didWebUrl, type DocumentLoader, type HostMap, type Json, type LoaderOptions, STATEMENTS, VC_V2 } from './documents.js'
+export { createDocumentLoader, didWebUrl, type DocumentLoader, type HostMap, type Json, type LoaderOptions, REVOCATION_DATES, STATEMENTS, VC_V2 } from './documents.js'
 export { type FormatNames, FORMATS, LEGACY_FORMATS, type OfferData, type PresentationRequestData } from './formats.js'
 export type { IssuerOptions, PublishedKey } from './identity.js'
 export { createStatusList, readStatus, type StatusEntry, type StatusList, type StatusListOptions } from './status-list.js'
