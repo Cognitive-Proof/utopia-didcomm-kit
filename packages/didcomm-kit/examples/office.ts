@@ -46,6 +46,11 @@ const agent = await createAgent({
 const list: StatusList = createStatusList({ db, issuer: agent.did, url: `${publicUrl}/status/1`, sign: agent.sign })
 
 app.get('/status/1', async (_req, res) => void res.json(await list.credential()))
+app.get('/status/1/dates/:index', async (req, res) => {
+  const date = await list.revocationDate(req.params.index)
+  if (date) res.json(date)
+  else res.sendStatus(404)
+})
 app.post('/offer', async (_req, res) => {
   const { entry } = await list.allocate()
   const { invitationUrl } = await agent.offerCredential({

@@ -1,10 +1,11 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
+import { Ajv2020 } from 'ajv/dist/2020.js'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
-import { createStatusList, type PresentationResult, readStatus, type StateEvent, verifyCredential, verifyPresentation } from '../src/index.js'
+import { createStatusList, type Json, type PresentationResult, readStatus, type StateEvent, verifyCredential, verifyPresentation } from '../src/index.js'
 import { createWallet, type Wallet, type WalletOptions } from '@cognitiveproof/didcomm-test-wallet'
 import { card, contexts, issuerKeyPem, TYPE_ID } from './fixtures.js'
 import { dump, startService } from './service.js'
@@ -302,4 +303,56 @@ test('the status list: random indexes, one-way revocation, a signed list', async
   expect(await read(a.index)).toBe(true)
   expect(await read(b.index)).toBe(false)
   await expect(list.revoke((a.index + 1) % 131072)).rejects.toThrow(/never allocated/)
+})
+
+test('the date of a revocation: signed once, when it is revoked', async () => {
+  const url = 'https://citizens.utopia-world.dev/status/date-test'
+  let signings = 0
+  let broken = false
+  const sign = async (credential: Json) => {
+    if (broken) throw new Error('no key')
+    signings++
+    return service.agent.sign(credential)
+  }
+  const open = () => createStatusList({ db: service.db, issuer: service.agent.did, url, sign })
+  const list = open()
+  const ajv = new Ajv2020({ allowUnionTypes: true })
+  ajv.addSchema(JSON.parse(readFileSync(new URL('./card-evidence.schema.json', import.meta.url), 'utf8')), 'cards')
+  const fits = ajv.getSchema('cards#/$defs/revocationDate')!
+  const [a, b] = [(await list.allocate()).index, (await list.allocate()).index]
+  expect(await list.revocationDate(a)).toBeUndefined()
+
+  // Without a date it isn't revoked either
+  broken = true
+  await expect(list.revoke(a)).rejects.toThrow('no key')
+  expect(await list.isRevoked(a)).toBe(false)
+  broken = false
+
+  const before = Date.now()
+  expect((await Promise.all([list.revoke(a), open().revoke(a)])).filter(Boolean)).toHaveLength(1)
+  const after = Date.now()
+  const date = (await list.revocationDate(a))!
+  expect(fits(date), JSON.stringify(fits.errors)).toBe(true)
+  expect(await verifyCredential(date, service.agent.documentLoader)).toEqual({ verified: true })
+  expect(date).toMatchObject({ id: `${url}/dates/${a}`, issuer: service.agent.did, proof: { cryptosuite: 'ecdsa-rdfc-2019' } })
+  // Nothing but this
+  expect(date.credentialSubject).toEqual({ id: url, type: 'RevocationDate', statusListIndex: String(a), revokedAt: expect.any(String) })
+  const at = Date.parse((date.credentialSubject as { revokedAt: string }).revokedAt)
+  expect(at).toBeGreaterThanOrEqual(after)
+  expect(at).toBeLessThan(before + 3000)
+  expect(Date.parse(date.validFrom as string)).toBeLessThanOrEqual(after)
+
+  for (const change of [{ revokedAt: '2026-01-01T00:00:00Z' }, { statusListIndex: String(b) }]) {
+    const changed = { ...date, credentialSubject: { ...(date.credentialSubject as Json), ...change } }
+    expect((await verifyCredential(changed, service.agent.documentLoader)).verified).toBe(false)
+  }
+
+  // The list agrees, and the date stays as it was signed
+  const bits = await list.credential()
+  expect([await readStatus(bits, a), await readStatus(bits, b)]).toEqual([true, false])
+  const count = signings
+  expect(await list.revoke(a)).toBe(false)
+  expect(await open().revocationDate(String(a))).toEqual(date)
+  expect(signings).toBe(count)
+  for (const other of [b, `0${a}`, 'x', -1]) expect(await list.revocationDate(other)).toBeUndefined()
 })
